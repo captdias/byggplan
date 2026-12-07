@@ -981,6 +981,154 @@ export function buildBuildingModel(
     return mesh;
   };
 
+  /**
+   * Re-project ExtrudeGeometry UVs onto world-aligned roof plane coordinates:
+   * u = xWorld / scaleM (along roof length), v = slopeDist / scaleM (ridge to eave)
+   */
+  const remapExtrudeRoofUVs = (geo: THREE.BufferGeometry, scaleM = 1.0) => {
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    if (!pos || !uv) return;
+    for (let i = 0; i < pos.count; i++) {
+      // In local geo before rotation.y = -PI/2:
+      // geo.z = -xWorld, geo.x = zWorld
+      const xWorld = -pos.getZ(i);
+      const zWorld = pos.getX(i);
+      const slopeDist = zWorld / cosA;
+      uv.setXY(i, xWorld / scaleM, slopeDist / scaleM);
+    }
+    uv.needsUpdate = true;
+  };
+
+  /**
+   * Build true 3D stepped dobbeltkrum (double-curved) roof tiles along a slope
+   * zStart = high/ridge Z, baseStartY = top of taklekter at zStart, dir = +1 (South) or -1 (North)
+   */
+  const createTaksteinSlopeMesh = (
+    zStart: number,
+    baseStartY: number,
+    dir: 1 | -1,
+    slopeLenM: number,
+    widthX: number,
+  ): THREE.Mesh => {
+    const halfW = widthX / 2;
+    const tileW = 0.3; // 300 mm dobbeltkrum takstein cover width (2 waves per tile)
+    const waveLambda = 0.15;
+    const waveAmp = 0.013;
+    const stepsPerTile = 10;
+    const numCols = Math.max(20, Math.round(widthX / (tileW / stepsPerTile)));
+    const numRows = Math.max(4, Math.round(slopeLenM / 0.32));
+    const rowLen = slopeLenM / numRows;
+
+    const nZ = dir * sinA;
+    const nY = cosA;
+    const kFreq = (Math.PI * 2) / waveLambda;
+
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    const waveOffset = (x: number) => {
+      const phase = (x + halfW) * kFreq;
+      return 0.015 + waveAmp * Math.cos(phase);
+    };
+
+    const waveNormal = (x: number): [number, number, number] => {
+      const phase = (x + halfW) * kFreq;
+      const dhdx = -waveAmp * kFreq * Math.sin(phase);
+      const len = Math.hypot(-dhdx, nY, nZ);
+      return [-dhdx / len, nY / len, nZ / len];
+    };
+
+    const pushQuadWithNormals = (
+      p0: [number, number, number],
+      p1: [number, number, number],
+      p2: [number, number, number],
+      p3: [number, number, number],
+      nm0: [number, number, number],
+      nm1: [number, number, number],
+      nm2: [number, number, number],
+      nm3: [number, number, number],
+      u0: number,
+      u1: number,
+      v0: number,
+      v1: number,
+    ) => {
+      const base = positions.length / 3;
+      positions.push(...p0, ...p1, ...p2, ...p3);
+      normals.push(...nm0, ...nm1, ...nm2, ...nm3);
+      uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+
+    const noseNormal: [number, number, number] = [0, -sinA, dir * cosA];
+
+    for (let r = 0; r < numRows; r++) {
+      const s0 = r * rowLen;
+      const s1 = (r + 1) * rowLen;
+
+      const z0Base = zStart + dir * s0 * cosA;
+      const y0Base = baseStartY - s0 * sinA;
+      const z1Base = zStart + dir * s1 * cosA;
+      const y1Base = baseStartY - s1 * sinA;
+
+      const liftTop = 0.002;
+      const liftBot = 0.02; // stepped tile overlap nose
+
+      for (let c = 0; c < numCols; c++) {
+        const x0 = -halfW + (c / numCols) * widthX;
+        const x1 = -halfW + ((c + 1) / numCols) * widthX;
+        const w0 = waveOffset(x0);
+        const w1 = waveOffset(x1);
+        const wn0 = waveNormal(x0);
+        const wn1 = waveNormal(x1);
+
+        const hTop0 = liftTop + w0;
+        const hTop1 = liftTop + w1;
+        const hBot0 = liftBot + w0;
+        const hBot1 = liftBot + w1;
+
+        const ptTop0: [number, number, number] = [x0, y0Base + hTop0 * nY, z0Base + hTop0 * nZ];
+        const ptTop1: [number, number, number] = [x1, y0Base + hTop1 * nY, z0Base + hTop1 * nZ];
+        const ptBot1: [number, number, number] = [x1, y1Base + hBot1 * nY, z1Base + hBot1 * nZ];
+        const ptBot0: [number, number, number] = [x0, y1Base + hBot0 * nY, z1Base + hBot0 * nZ];
+
+        const u0 = (x0 + halfW) / tileW;
+        const u1 = (x1 + halfW) / tileW;
+
+        if (dir === 1) {
+          pushQuadWithNormals(ptBot0, ptBot1, ptTop1, ptTop0, wn0, wn1, wn1, wn0, u0, u1, 0, 1);
+        } else {
+          pushQuadWithNormals(ptTop0, ptTop1, ptBot1, ptBot0, wn0, wn1, wn1, wn0, u0, u1, 1, 0);
+        }
+
+        // Crisp front stepped nose lip at bottom of each tile course
+        const noseLow0 = Math.max(0, w0 - 0.001);
+        const noseLow1 = Math.max(0, w1 - 0.001);
+        const ptNose0: [number, number, number] = [x0, y1Base + noseLow0 * nY, z1Base + noseLow0 * nZ];
+        const ptNose1: [number, number, number] = [x1, y1Base + noseLow1 * nY, z1Base + noseLow1 * nZ];
+        if (dir === 1) {
+          pushQuadWithNormals(ptNose0, ptNose1, ptBot1, ptBot0, noseNormal, noseNormal, noseNormal, noseNormal, u0, u1, 0, 0.2);
+        } else {
+          pushQuadWithNormals(ptBot0, ptBot1, ptNose1, ptNose0, noseNormal, noseNormal, noseNormal, noseNormal, u0, u1, 0.2, 0);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geometries.push(geo);
+
+    const mesh = new THREE.Mesh(geo, materials.roofTiles);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+
   const rafterXs = [
     -lengthM / 2 - gableOverhangM + 0.024,
     ...geometry.rafterXPositionsMm.map((x) => x * MM),
@@ -1116,8 +1264,13 @@ export function buildBuildingModel(
       const zCoverOut = dir * (zEave + 0.03);
       const coverBase0 = sloyfeBase0 + vSloyfe + vLektClear;
       const coverBaseE = yBot(zEave + 0.03) + vRafter + vUnder + vPapp + vSloyfe + vLektClear;
-      roofFinishGroup.add(
-        createZYExtrudedMesh(
+      if (config.roofingMaterial === 'takstein') {
+        const slopeLenCover = (zEave + 0.03) / cosA;
+        roofFinishGroup.add(
+          createTaksteinSlopeMesh(0, coverBase0, dir, slopeLenCover, totalRoofLenM + 0.02),
+        );
+      } else {
+        const coverMesh = createZYExtrudedMesh(
           [
             [0, coverBase0],
             [zCoverOut, coverBaseE],
@@ -1127,8 +1280,13 @@ export function buildBuildingModel(
           totalRoofLenM + 0.02,
           0,
           activeRoofMat,
-        ),
-      );
+        );
+        remapExtrudeRoofUVs(
+          coverMesh.geometry,
+          config.roofingMaterial === 'metallplater' ? 1.0 : 1.0,
+        );
+        roofFinishGroup.add(coverMesh);
+      }
 
       // Israft / Takfotbord (22x148 vertical fascia flush against rafter plumb cut)
       const israft = createBoxMesh(totalRoofLenM + 0.04, 0.165, 0.022, materials.trimWhite, geometries);
@@ -1190,9 +1348,10 @@ export function buildBuildingModel(
     }
 
     // Mønepanne / Mønebeslag (V-shaped chevron hugging exact roof slope, ending cleanly inside vannbord)
-    const ridgeCapY = yBot(0) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + vCover;
-    const capHalfW = 0.115;
-    const capThick = 0.024;
+    const ridgeCapOffset = config.roofingMaterial === 'takstein' ? -0.008 : 0;
+    const ridgeCapY = yBot(0) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + vCover + ridgeCapOffset;
+    const capHalfW = 0.125;
+    const capThick = config.roofingMaterial === 'takstein' ? 0.03 : 0.022;
     const capEdgeY = ridgeCapY - capHalfW * tanA;
     const ridgeCap = createZYExtrudedMesh(
       [
@@ -1205,7 +1364,7 @@ export function buildBuildingModel(
       ],
       totalRoofLenM - 0.072,
       0,
-      materials.roofMetal,
+      config.roofingMaterial === 'takstein' ? materials.roofTiles : materials.roofMetal,
     );
     roofFinishGroup.add(ridgeCap);
   } else {
@@ -1282,8 +1441,20 @@ export function buildBuildingModel(
 
     // Taktekking
     const coverBase = sloyfeBase + vSloyfe + vLektClear;
-    roofFinishGroup.add(
-      createZYExtrudedMesh(
+    if (config.roofingMaterial === 'takstein') {
+      const pultSpanZ = zHigh + 0.02 - (zLow - 0.03);
+      const slopeLenCover = pultSpanZ / cosA;
+      roofFinishGroup.add(
+        createTaksteinSlopeMesh(
+          zHigh + 0.02,
+          yBotPult(zHigh + 0.02) + coverBase,
+          -1,
+          slopeLenCover,
+          totalRoofLenM + 0.02,
+        ),
+      );
+    } else {
+      const coverMesh = createZYExtrudedMesh(
         [
           [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase],
           [zHigh + 0.02, yBotPult(zHigh + 0.02) + coverBase],
@@ -1293,8 +1464,10 @@ export function buildBuildingModel(
         totalRoofLenM + 0.02,
         0,
         activeRoofMat,
-      ),
-    );
+      );
+      remapExtrudeRoofUVs(coverMesh.geometry, 1.0);
+      roofFinishGroup.add(coverMesh);
+    }
 
     // High & Low Israft / fascia + Gutter at Low (North)
     const lowIsraft = createBoxMesh(totalRoofLenM + 0.04, 0.165, 0.022, materials.trimWhite, geometries);

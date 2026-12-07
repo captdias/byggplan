@@ -229,59 +229,54 @@ export function createMaterialLibrary(
   );
   textures.push(claddingVerticalTex);
 
-  // 8. Roof tiles texture
+  // 8. Concrete roof tiles texture (subtle mineral grain + vertical interlock seam per 300mm tile)
   const tileTex = makeCanvasTexture(
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#33363B';
+      ctx.fillStyle = '#363A42';
       ctx.fillRect(0, 0, w, h);
-      const cols = 6;
-      const rows = 4;
-      for (let c = 0; c < cols; c++) {
-        const x = (c / cols) * w;
-        const grad = ctx.createLinearGradient(x, 0, x + w / cols, 0);
-        grad.addColorStop(0, 'rgba(0,0,0,0.3)');
-        grad.addColorStop(0.5, 'rgba(255,255,255,0.08)');
-        grad.addColorStop(1, 'rgba(0,0,0,0.35)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(x, 0, w / cols, h);
+      for (let i = 0; i < 1100; i++) {
+        const rx = Math.abs((Math.sin(i * 17.13) * 43758.5453) % 1) * w;
+        const ry = Math.abs((Math.sin(i * 63.71) * 19432.17) % 1) * h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(rx, ry, 2.5, 2.5);
       }
-      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-      ctx.lineWidth = 3;
-      for (let r = 1; r < rows; r++) {
-        const y = (r / rows) * h;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-      }
+      // Subtle interlock seam at x = 0 (repeats every 300mm tile width)
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(0, 0, 3, h);
     },
     maxAnisotropy,
-    4,
-    3,
+    1,
+    1,
   );
   textures.push(tileTex);
 
-  // 9. Roof shingles texture
+  // 9. Roof shingles texture (horizontally staggered slate tabs)
   const shingleTex = makeCanvasTexture(
     256,
     256,
     (ctx, w, h) => {
       ctx.fillStyle = '#2B2D31';
       ctx.fillRect(0, 0, w, h);
-      const rows = 6;
+      for (let i = 0; i < 650; i++) {
+        const rx = Math.abs((Math.sin(i * 19.3) * 31234.5) % 1) * w;
+        const ry = Math.abs((Math.sin(i * 41.7) * 52341.2) % 1) * h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(rx, ry, 2, 2);
+      }
+      const rows = 4;
       for (let r = 0; r < rows; r++) {
         const y = (r / rows) * h;
-        ctx.fillStyle = r % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.12)';
+        ctx.fillStyle = r % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.1)';
         ctx.fillRect(0, y, w, h / rows);
-        ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
         ctx.stroke();
-        const cols = 4;
+        const cols = 3;
         for (let c = 0; c < cols; c++) {
           const cx = ((c + (r % 2) * 0.5) / cols) * w;
           ctx.beginPath();
@@ -292,30 +287,30 @@ export function createMaterialLibrary(
       }
     },
     maxAnisotropy,
-    4,
-    4,
+    1,
+    1,
   );
   textures.push(shingleTex);
 
-  // 10. Standing seam metal roof texture
+  // 10. Standing seam metal roof texture (seams run vertically along V = ridge-to-eave)
   const metalTex = makeCanvasTexture(
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#262A30';
+      ctx.fillStyle = '#272C33';
       ctx.fillRect(0, 0, w, h);
-      const seams = 5;
+      const seams = 2;
       for (let s = 0; s < seams; s++) {
         const x = (s / seams) * w;
-        ctx.fillStyle = 'rgba(255,255,255,0.14)';
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
         ctx.fillRect(x, 0, 4, h);
-        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillStyle = 'rgba(0,0,0,0.38)';
         ctx.fillRect(x + 4, 0, 5, h);
       }
     },
     maxAnisotropy,
-    4,
-    2,
+    1,
+    1,
   );
   textures.push(metalTex);
 
