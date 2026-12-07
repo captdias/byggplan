@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -23,13 +23,13 @@ jobs:
       - name: Hent kildekode
         uses: actions/checkout@v4
 
-      - name: Sett opp Node.js
+      - name: Sett opp Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
 
       - name: Installer avhengigheter
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Bygg statisk nettsted
         run: npm run build
