@@ -87,6 +87,7 @@ export const BUILDING_PRESETS: Array<{
       eaveOverhangMm: 400,
       rafterDim: '48x198',
       roofingMaterial: 'takstein',
+      eaveEnclosure: 'closed_white',
       openings: [
         {
           id: 'op-1',
@@ -140,6 +141,7 @@ export const BUILDING_PRESETS: Array<{
       eaveOverhangMm: 350,
       rafterDim: '48x148',
       roofingMaterial: 'shingel',
+      eaveEnclosure: 'open',
       openings: [
         {
           id: 'op-b1',
@@ -184,6 +186,7 @@ export const BUILDING_PRESETS: Array<{
       eaveOverhangMm: 500,
       rafterDim: '48x223',
       roofingMaterial: 'metallplater',
+      eaveEnclosure: 'closed_cladding',
       openings: [
         {
           id: 'op-p1',

@@ -1132,8 +1132,27 @@ const SectionDetailSvg = React.forwardRef<
             stroke="#1E293B"
             strokeWidth={1.2}
           />
+          {/* Valgfri innkledning under takfot (raftekledning) */}
+          {config.eaveEnclosure !== 'open' && (
+            <>
+              <polygon
+                points={`${wallOuterX - eaveDx},${wallTopY + eaveDy} ${wallOuterX - 15},${wallTopY + 15 * Math.tan(slopeRad)} ${wallOuterX - 15},${wallTopY + 15 * Math.tan(slopeRad) + 4} ${wallOuterX - eaveDx},${wallTopY + eaveDy + 4}`}
+                fill={config.eaveEnclosure === 'closed_white' ? '#FFFFFF' : '#64748B'}
+                stroke="#18181B"
+                strokeWidth={0.9}
+              />
+              {callout(
+                wallOuterX - eaveDx * 0.55,
+                wallTopY + eaveDy * 0.55 + 2,
+                540,
+                288,
+                `Underkledning takfot (${config.eaveEnclosure === 'closed_white' ? 'hvit' : 'kledning'})`,
+                '19x98 mm',
+              )}
+            </>
+          )}
           {callout(wallInnerX + 10, wallTopY - 6 - rafterH - 17, 540, 120, `Taktekking (${config.roofingMaterial})`)}
-          {callout(wallOuterX - eaveDx - 10, wallTopY + eaveDy - rafterH + 4, 540, 265, 'Israft (takfotbord) 22x148 + takrenne')}
+          {callout(wallOuterX - eaveDx - 10, wallTopY + eaveDy - rafterH + 4, 540, 260, 'Israft (takfotbord) 22x148 + takrenne')}
         </g>
       )}
 

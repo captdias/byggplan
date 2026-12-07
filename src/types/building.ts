@@ -15,6 +15,7 @@ export type CladdingWidthMm = 98 | 123 | 148 | 173 | 198;
 export type RoofType = 'saltak' | 'pulttak';
 export type RafterDim = '48x148' | '48x198' | '48x223';
 export type RoofingMaterial = 'takstein' | 'shingel' | 'metallplater';
+export type EaveEnclosure = 'open' | 'closed_white' | 'closed_cladding';
 
 export type WallSide = 'south' | 'north' | 'east' | 'west';
 export type OpeningType = 'door' | 'window';
@@ -65,6 +66,7 @@ export interface BuildingConfig {
   eaveOverhangMm: number;
   rafterDim: RafterDim;
   roofingMaterial: RoofingMaterial;
+  eaveEnclosure: EaveEnclosure;
 
   // Dører og vinduer
   openings: Opening[];

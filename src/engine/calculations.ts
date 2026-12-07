@@ -240,6 +240,7 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     eaveOverhangMm,
     rafterDim,
     roofingMaterial,
+    eaveEnclosure,
     openings,
   } = config;
 
@@ -681,6 +682,32 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     totalLinearMeters: (vindskiSingleLen * vindskiSets) / 1000,
   });
 
+  if (eaveEnclosure && eaveEnclosure !== 'open') {
+    const eaveSlopeM = eaveOverhangMm / 1000 / cosA;
+    const eaveSides = 2;
+    const eaveBoardsPerSide = Math.max(2, Math.ceil(eaveSlopeM / 0.098));
+    cutList.push({
+      id: 'cut-raftekledning-eave',
+      category: 'Kledning & Detalj',
+      dimension: '19x98',
+      description: 'Underkledning takfot / raft (gesimskasse)',
+      lengthMm: totalRoofLengthMm,
+      quantity: eaveBoardsPerSide * eaveSides,
+      totalLinearMeters: (totalRoofLengthMm * eaveBoardsPerSide * eaveSides) / 1000,
+    });
+    const gableSlopeM = (widthMm / 1000) / cosA * (roofType === 'saltak' ? 1 : 1);
+    const gableStripCount = Math.max(2, Math.ceil((gableOverhangMm / 1000) / 0.098)) * 2;
+    cutList.push({
+      id: 'cut-raftekledning-gavl',
+      category: 'Kledning & Detalj',
+      dimension: '19x98',
+      description: 'Underkledning gavlutstikk',
+      lengthMm: Math.round(gableSlopeM * 1000),
+      quantity: gableStripCount,
+      totalLinearMeters: gableSlopeM * gableStripCount,
+    });
+  }
+
   // --- MATERIAL LIST (BOM) ---
   // Aggregate linear meters by dimension from cutList
   const sumLinear = (dim: string) =>
@@ -694,6 +721,7 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
   const lm30x48 = sumLinear('30x48');
   const lm22x148 = sumLinear('22x148');
   const lm22x98 = sumLinear('22x98');
+  const lm19x98Soffit = sumLinear('19x98');
 
   const materials: MaterialRow[] = [];
 
@@ -983,6 +1011,23 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     grossQuantity: Math.ceil((lm22x98 + openings.length * 4.5) * 1.1),
     defaultUnitPriceNok: 39,
   });
+
+  if (lm19x98Soffit > 0) {
+    materials.push({
+      id: 'mat-raftekledning',
+      group: 'Kledning & lekter',
+      name:
+        eaveEnclosure === 'closed_white'
+          ? 'Underkledning takfot / gavlutstikk (hvitmalt)'
+          : 'Underkledning takfot / gavlutstikk (kledningsfarge)',
+      dimension: '19x98 mm',
+      unit: 'lm',
+      netQuantity: Math.round(lm19x98Soffit * 10) / 10,
+      wasteFactor: 0.12,
+      grossQuantity: Math.ceil(lm19x98Soffit * 1.12),
+      defaultUnitPriceNok: 36,
+    });
+  }
 
   // Taktekking & beslag
   const roofLabelMap = {

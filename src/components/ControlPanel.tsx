@@ -5,6 +5,7 @@ import {
   CladdingProfile,
   CladdingType,
   CladdingWidthMm,
+  EaveEnclosure,
   FloorJoistDim,
   FloorType,
   FoundationType,
@@ -429,6 +430,26 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </div>
             </div>
 
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">
+                Kledning under takfot / utstikk
+              </label>
+              <select
+                value={config.eaveEnclosure}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({
+                    ...p,
+                    eaveEnclosure: e.target.value as EaveEnclosure,
+                  }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="open">Åpen takfot (synlige taksperrer)</option>
+                <option value="closed_white">Innkledd utstikk — Hvit (som israft/vindskier)</option>
+                <option value="closed_cladding">Innkledd utstikk — Kledningsfarge</option>
+              </select>
+            </div>
+
             {!layers.kledning && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
                 <span>Kledningslaget er skjult i 3D og snitt.</span>
@@ -454,7 +475,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         <SectionHeader
           id="roof"
           title="04. Takkonstruksjon"
-          summary={`${config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} ${config.roofAngleDeg}° · ${config.rafterDim}`}
+          summary={`${config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} ${config.roofAngleDeg}° · ${config.eaveEnclosure === 'open' ? 'Åpen takfot' : 'Innkledd takfot'}`}
         />
         {openSections.roof && (
           <div className="px-4 pb-4 pt-1 space-y-3.5">
@@ -544,6 +565,26 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <option value="takstein">Betongtakstein (dobbeltkrum)</option>
                 <option value="shingel">Takshingel (skifergrå)</option>
                 <option value="metallplater">Metallplater (stålplatetak)</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">
+                Kledning under takfot / utstikk
+              </label>
+              <select
+                value={config.eaveEnclosure}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({
+                    ...p,
+                    eaveEnclosure: e.target.value as EaveEnclosure,
+                  }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="open">Åpen takfot (synlige taksperrer)</option>
+                <option value="closed_white">Innkledd utstikk — Hvit (som israft/vindskier)</option>
+                <option value="closed_cladding">Innkledd utstikk — Kledningsfarge</option>
               </select>
             </div>
           </div>

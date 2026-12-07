@@ -1141,6 +1141,11 @@ export function buildBuildingModel(
   const lektH = 0.03;
   const roofCoverThick =
     config.roofingMaterial === 'takstein' ? 0.038 : config.roofingMaterial === 'metallplater' ? 0.025 : 0.012;
+  const isEnclosedEaves = config.eaveEnclosure && config.eaveEnclosure !== 'open';
+  const soffitMat =
+    config.eaveEnclosure === 'closed_cladding' ? materials.claddingHorizontal : materials.trimWhite;
+  const soffitThick = 0.019;
+  const vSoffit = soffitThick / cosA;
 
   // Vertical thicknesses for clean plumb-cut seams
   const vRafter = rafterH / cosA;
@@ -1194,9 +1199,24 @@ export function buildBuildingModel(
         [zOut, yBot(zEave) + vRafter],
         [zIn, yBot(ridgeHalfW) + vRafter],
       ];
-      for (const rx of rafterXs) {
-        roofFrameGroup.add(createZYExtrudedMesh(rafterPts, 0.048, rx, materials.spruceWood));
-      }
+      const outerBargeDepth = Math.min(vRafter, 0.125);
+      const outerRafterPts: Array<[number, number]> = [
+        [zIn, yBot(ridgeHalfW) + vRafter - outerBargeDepth],
+        [zOut, yBot(zEave) + vRafter - outerBargeDepth],
+        [zOut, yBot(zEave) + vRafter],
+        [zIn, yBot(ridgeHalfW) + vRafter],
+      ];
+      rafterXs.forEach((rx, idx) => {
+        const isOuterBarge = idx === 0 || idx === rafterXs.length - 1;
+        roofFrameGroup.add(
+          createZYExtrudedMesh(
+            isEnclosedEaves && isOuterBarge ? outerRafterPts : rafterPts,
+            0.048,
+            rx,
+            materials.spruceWood,
+          ),
+        );
+      });
 
       // Undertak (18 mm rupanel, seamless from z = 0)
       const underBase0 = yBot(0) + vRafter;
@@ -1288,10 +1308,81 @@ export function buildBuildingModel(
         roofFinishGroup.add(coverMesh);
       }
 
-      // Israft / Takfotbord (22x148 vertical fascia flush against rafter plumb cut)
-      const israft = createBoxMesh(totalRoofLenM + 0.04, 0.165, 0.022, materials.trimWhite, geometries);
-      israft.position.set(0, yBot(zEave) + vRafter * 0.55, dir * (zEave + 0.011));
+      // Israft / Takfotbord (22mm vertical fascia aligned cleanly with rafter + optional soffit bottom)
+      const israftBot = yBot(zEave) - (isEnclosedEaves ? vSoffit : 0.002);
+      const israftTop = Math.max(israftBot + 0.165, yBot(zEave) + vRafter + 0.004);
+      const israftH = israftTop - israftBot;
+      const israft = createBoxMesh(totalRoofLenM + 0.04, israftH, 0.022, materials.trimWhite, geometries);
+      israft.position.set(0, (israftBot + israftTop) / 2, dir * (zEave + 0.011));
       roofFinishGroup.add(israft);
+
+      // Optional eave & gable overhang soffit cladding (gesimskasse / underkledning)
+      if (isEnclosedEaves) {
+        const zWallClad = widthM / 2 + 0.02;
+        const zSpanEave = Math.max(0.04, zEave - zWallClad);
+        const plankCount = Math.max(2, Math.round(zSpanEave / 0.098));
+        const plankStepZ = zSpanEave / plankCount;
+        for (let p = 0; p < plankCount; p++) {
+          const za = zWallClad + p * plankStepZ;
+          const zb = zWallClad + (p + 1) * plankStepZ - 0.004;
+          if (zb <= za + 0.01) continue;
+          roofFinishGroup.add(
+            createZYExtrudedMesh(
+              [
+                [dir * za, yBot(za) - vSoffit],
+                [dir * zb, yBot(zb) - vSoffit],
+                [dir * zb, yBot(zb)],
+                [dir * za, yBot(za)],
+              ],
+              totalRoofLenM,
+              0,
+              soffitMat,
+            ),
+          );
+        }
+
+        // Gable overhang soffit boards + corner step return cap
+        const gableSoffitW = Math.max(0.05, gableOverhangM - 0.02);
+        for (const sideSign of [-1, 1] as const) {
+          const xCenter = sideSign * (lengthM / 2 + 0.02 + gableSoffitW / 2);
+          const gPlankCount = Math.max(2, Math.round(gableSoffitW / 0.098));
+          const gPlankW = gableSoffitW / gPlankCount;
+          for (let gp = 0; gp < gPlankCount; gp++) {
+            const px =
+              sideSign * (lengthM / 2 + 0.02 + (gp + 0.5) * gPlankW);
+            roofFinishGroup.add(
+              createZYExtrudedMesh(
+                [
+                  [0, yBot(0) + vRafter - vSoffit],
+                  [dir * zWallClad, yBot(zWallClad) + vRafter - vSoffit],
+                  [dir * zWallClad, yBot(zWallClad) + vRafter],
+                  [0, yBot(0) + vRafter],
+                ],
+                Math.max(0.02, gPlankW - 0.004),
+                px,
+                soffitMat,
+              ),
+            );
+          }
+
+          // Vertical soffit step-closure along z = dir * zWallClad bridging eave soffit to gable soffit
+          roofFinishGroup.add(
+            createBoxMesh(
+              gableSoffitW,
+              vRafter + vSoffit,
+              0.019,
+              soffitMat,
+              geometries,
+            ),
+          );
+          const stepFiller = roofFinishGroup.children[roofFinishGroup.children.length - 1];
+          stepFiller.position.set(
+            xCenter,
+            yBot(zWallClad) + (vRafter - vSoffit) / 2,
+            dir * zWallClad,
+          );
+        }
+      }
 
       // Takrenne (gutter along eave)
       const gutter = createBoxMesh(totalRoofLenM + 0.06, 0.055, 0.075, materials.roofMetal, geometries);
@@ -1380,9 +1471,24 @@ export function buildBuildingModel(
       [zHigh, yBotPult(zHigh) + vRafter],
       [zLow, yBotPult(zLow) + vRafter],
     ];
-    for (const rx of rafterXs) {
-      roofFrameGroup.add(createZYExtrudedMesh(pultRafterPts, 0.048, rx, materials.spruceWood));
-    }
+    const outerPultDepth = Math.min(vRafter, 0.125);
+    const outerPultPts: Array<[number, number]> = [
+      [zLow, yBotPult(zLow) + vRafter - outerPultDepth],
+      [zHigh, yBotPult(zHigh) + vRafter - outerPultDepth],
+      [zHigh, yBotPult(zHigh) + vRafter],
+      [zLow, yBotPult(zLow) + vRafter],
+    ];
+    rafterXs.forEach((rx, idx) => {
+      const isOuterBarge = idx === 0 || idx === rafterXs.length - 1;
+      roofFrameGroup.add(
+        createZYExtrudedMesh(
+          isEnclosedEaves && isOuterBarge ? outerPultPts : pultRafterPts,
+          0.048,
+          rx,
+          materials.spruceWood,
+        ),
+      );
+    });
 
     // Undertak + Papp
     roofUnderGroup.add(
@@ -1470,13 +1576,80 @@ export function buildBuildingModel(
     }
 
     // High & Low Israft / fascia + Gutter at Low (North)
-    const lowIsraft = createBoxMesh(totalRoofLenM + 0.04, 0.165, 0.022, materials.trimWhite, geometries);
-    lowIsraft.position.set(0, yBotPult(zLow) + vRafter * 0.55, zLow - 0.011);
-    const highIsraft = createBoxMesh(totalRoofLenM + 0.04, 0.19, 0.024, materials.trimWhite, geometries);
-    highIsraft.position.set(0, yBotPult(zHigh) + vRafter * 0.55, zHigh + 0.012);
+    const lowBot = yBotPult(zLow) - (isEnclosedEaves ? vSoffit : 0.002);
+    const lowTop = Math.max(lowBot + 0.165, yBotPult(zLow) + vRafter + 0.004);
+    const lowIsraft = createBoxMesh(totalRoofLenM + 0.04, lowTop - lowBot, 0.022, materials.trimWhite, geometries);
+    lowIsraft.position.set(0, (lowBot + lowTop) / 2, zLow - 0.011);
+
+    const highBot = yBotPult(zHigh) - (isEnclosedEaves ? vSoffit : 0.002);
+    const highTop = Math.max(highBot + 0.19, yBotPult(zHigh) + vRafter + 0.004);
+    const highIsraft = createBoxMesh(totalRoofLenM + 0.04, highTop - highBot, 0.024, materials.trimWhite, geometries);
+    highIsraft.position.set(0, (highBot + highTop) / 2, zHigh + 0.012);
+
     const gutter = createBoxMesh(totalRoofLenM + 0.06, 0.055, 0.075, materials.roofMetal, geometries);
     gutter.position.set(0, yBotPult(zLow) + vRafter * 0.42, zLow - 0.058);
     roofFinishGroup.add(lowIsraft, highIsraft, gutter);
+
+    if (isEnclosedEaves) {
+      const zWallAbs = widthM / 2 + 0.02;
+      const eaveZones: Array<[number, number]> = [
+        [zLow, -zWallAbs],
+        [zWallAbs, zHigh],
+      ];
+      for (const [zaZone, zbZone] of eaveZones) {
+        const span = Math.max(0.04, zbZone - zaZone);
+        const plankCount = Math.max(2, Math.round(span / 0.098));
+        const step = span / plankCount;
+        for (let p = 0; p < plankCount; p++) {
+          const za = zaZone + p * step;
+          const zb = zaZone + (p + 1) * step - 0.004;
+          if (zb <= za + 0.01) continue;
+          roofFinishGroup.add(
+            createZYExtrudedMesh(
+              [
+                [za, yBotPult(za) - vSoffit],
+                [zb, yBotPult(zb) - vSoffit],
+                [zb, yBotPult(zb)],
+                [za, yBotPult(za)],
+              ],
+              totalRoofLenM,
+              0,
+              soffitMat,
+            ),
+          );
+        }
+      }
+
+      // Gable overhang soffits on East & West
+      const gableSoffitW = Math.max(0.05, gableOverhangM - 0.02);
+      for (const sideSign of [-1, 1] as const) {
+        const xCenter = sideSign * (lengthM / 2 + 0.02 + gableSoffitW / 2);
+        const gPlankCount = Math.max(2, Math.round(gableSoffitW / 0.098));
+        const gPlankW = gableSoffitW / gPlankCount;
+        for (let gp = 0; gp < gPlankCount; gp++) {
+          const px = sideSign * (lengthM / 2 + 0.02 + (gp + 0.5) * gPlankW);
+          roofFinishGroup.add(
+            createZYExtrudedMesh(
+              [
+                [-zWallAbs, yBotPult(-zWallAbs) + vRafter - vSoffit],
+                [zWallAbs, yBotPult(zWallAbs) + vRafter - vSoffit],
+                [zWallAbs, yBotPult(zWallAbs) + vRafter],
+                [-zWallAbs, yBotPult(-zWallAbs) + vRafter],
+              ],
+              Math.max(0.02, gPlankW - 0.004),
+              px,
+              soffitMat,
+            ),
+          );
+        }
+
+        for (const zStep of [-zWallAbs, zWallAbs]) {
+          const filler = createBoxMesh(gableSoffitW, vRafter + vSoffit, 0.019, soffitMat, geometries);
+          filler.position.set(xCenter, yBotPult(zStep) + (vRafter - vSoffit) / 2, zStep);
+          roofFinishGroup.add(filler);
+        }
+      }
+    }
 
     // Vindskier & vannbord on both gables
     for (const sideSign of [-1, 1] as const) {
