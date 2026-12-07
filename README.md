@@ -1,11 +1,13 @@
-<div align="center">
+# ByggPlan — Norsk Parametrisk Byggetegning
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Parametrisk byggetegnings-, 3D-, kapp-liste- og kalkyleapp for småhus, boder og anneks etter norsk byggeskikk.
 
-  <h1>Built with AI Studio</h2>
+## Publisering til GitHub Pages
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+Prosjektet er ferdig konfigurert for statisk publisering via GitHub Actions (`.github/workflows/deploy-pages.yml`) og relative stier i `vite.config.ts`.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. Last opp koden til et GitHub-repository (på grenen `main` eller `master`).
+2. Gå til **Settings → Pages** i repositoryet på GitHub.
+3. Under **Build and deployment → Source**, velg **GitHub Actions**.
 
-</div>
+Hver push til `main`/`master` vil deretter automatisk bygge og publisere nettstedet til `https://<brukernavn>.github.io/<repo-navn>/`.

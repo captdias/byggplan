@@ -1,0 +1,1126 @@
+import React, { useRef, useState } from 'react';
+import { Download, FileText } from 'lucide-react';
+import {
+  BuildingConfig,
+  DerivedGeometry,
+  DrawingSubTab,
+  LayerVisibility,
+  Opening,
+  WallSide,
+} from '../types/building';
+import { downloadSvgElement, exportDrawingToPdf } from '../utils/exportDrawings';
+
+interface Drawings2DProps {
+  config: BuildingConfig;
+  geometry: DerivedGeometry;
+  layers: LayerVisibility;
+}
+
+/** Architectural dimension line helper */
+const DimLine: React.FC<{
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  label: string;
+  offset?: number;
+  vertical?: boolean;
+  color?: string;
+}> = ({ x1, y1, x2, y2, label, offset = 0, vertical = false, color = '#1D4ED8' }) => {
+  const ox1 = vertical ? x1 + offset : x1;
+  const oy1 = vertical ? y1 : y1 + offset;
+  const ox2 = vertical ? x2 + offset : x2;
+  const oy2 = vertical ? y2 : y2 + offset;
+  const mx = (ox1 + ox2) / 2;
+  const my = (oy1 + oy2) / 2;
+
+  return (
+    <g stroke={color} fill={color} strokeWidth={1.1}>
+      {/* Extension lines */}
+      {offset !== 0 && (
+        <>
+          <line x1={x1} y1={y1} x2={ox1} y2={oy1} strokeOpacity={0.4} strokeDasharray="2 2" />
+          <line x1={x2} y1={y2} x2={ox2} y2={oy2} strokeOpacity={0.4} strokeDasharray="2 2" />
+        </>
+      )}
+      <line x1={ox1} y1={oy1} x2={ox2} y2={oy2} />
+      {/* Architectural 45° tick marks */}
+      <line x1={ox1 - 4} y1={oy1 + 4} x2={ox1 + 4} y2={oy1 - 4} strokeWidth={1.6} />
+      <line x1={ox2 - 4} y1={oy2 + 4} x2={ox2 + 4} y2={oy2 - 4} strokeWidth={1.6} />
+      <rect
+        x={mx - label.length * 3.4 - 4}
+        y={my - 8}
+        width={label.length * 6.8 + 8}
+        height={15}
+        fill="#FFFFFF"
+        stroke="none"
+        transform={vertical ? `rotate(-90 ${mx} ${my})` : undefined}
+      />
+      <text
+        x={mx}
+        y={my + 3.5}
+        textAnchor="middle"
+        fontSize={10.5}
+        fontFamily="JetBrains Mono, monospace"
+        fontWeight={500}
+        stroke="none"
+        transform={vertical ? `rotate(-90 ${mx} ${my})` : undefined}
+      >
+        {label}
+      </text>
+    </g>
+  );
+};
+
+export const Drawings2D: React.FC<Drawings2DProps> = ({ config, geometry, layers }) => {
+  const [subTab, setSubTab] = useState<DrawingSubTab>('plan');
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
+  const subTabs: Array<{ id: DrawingSubTab; label: string }> = [
+    { id: 'plan', label: 'Plantegning' },
+    { id: 'bjelkelag', label: 'Bjelkelagsplan' },
+    { id: 'fasader', label: '4 Fasadetegninger' },
+    { id: 'snitt', label: 'Prinsippsnitt' },
+  ];
+
+  const activeTitle = subTabs.find((t) => t.id === subTab)?.label ?? 'Tegning';
+
+  const handleExportSvg = () => {
+    downloadSvgElement(svgRef.current, `ByggPlan-${subTab}-${config.lengthMm}x${config.widthMm}.svg`);
+  };
+
+  const handleExportPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const meta = `${config.lengthMm} x ${config.widthMm} mm · Vegghøyde ${config.wallHeightMm} mm · Tak ${config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} ${config.roofAngleDeg}° · BYA ${geometry.footprintAreaM2.toFixed(1)} m²`;
+      await exportDrawingToPdf(
+        svgRef.current,
+        activeTitle,
+        meta,
+        `ByggPlan-${subTab}-${config.lengthMm}x${config.widthMm}.pdf`,
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-[#F7F7F5]">
+      {/* Sub-toolbar for 2D sheets & export */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white border-b border-zinc-200">
+        <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-lg">
+          {subTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                subTab === t.id
+                  ? 'bg-white text-zinc-950 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-950'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportSvg}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-300 rounded-lg hover:bg-zinc-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Last ned SVG</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={exportingPdf}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>{exportingPdf ? 'Genererer PDF...' : 'Eksporter PDF'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Drawing Paper Canvas */}
+      <div className="flex-1 overflow-auto p-4 md:p-6 flex items-center justify-center">
+        <div className="w-full max-w-[1060px] bg-white border border-zinc-300 rounded-lg shadow-xs p-3 md:p-5">
+          {subTab === 'plan' && <FloorPlanSvg ref={svgRef} config={config} geometry={geometry} />}
+          {subTab === 'bjelkelag' && <JoistPlanSvg ref={svgRef} config={config} geometry={geometry} />}
+          {subTab === 'fasader' && <ElevationsSvg ref={svgRef} config={config} geometry={geometry} />}
+          {subTab === 'snitt' && (
+            <SectionDetailSvg ref={svgRef} config={config} geometry={geometry} layers={layers} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// 1. MÅLSATT PLANTEGNING
+// ============================================================================
+const FloorPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; geometry: DerivedGeometry }>(
+  ({ config, geometry }, ref) => {
+    const W = 960;
+    const H = 640;
+    const padX = 140;
+    const padY = 120;
+    const availW = W - padX * 2;
+    const availH = H - padY * 2;
+    const scale = Math.min(availW / (config.lengthMm + config.gableOverhangMm * 2), availH / (config.widthMm + config.eaveOverhangMm * 2));
+
+    const bLen = config.lengthMm * scale;
+    const bWid = config.widthMm * scale;
+    const x0 = (W - bLen) / 2;
+    const y0 = (H - bWid) / 2;
+    const wallThick = Math.max(8, (geometry.studDepthMm + 54) * scale);
+
+    const gOver = config.gableOverhangMm * scale;
+    const eOver = config.eaveOverhangMm * scale;
+
+    const renderOpeningInPlan = (op: Opening) => {
+      const ow = op.widthMm * scale;
+      const off = op.offsetMm * scale;
+
+      if (op.wall === 'south') {
+        // Bottom edge in plan (y = y0 + bWid), left-to-right is x0 -> x0 + bLen
+        const ox = x0 + off;
+        const oy = y0 + bWid - wallThick;
+        return (
+          <g key={op.id}>
+            <rect x={ox} y={oy - 1} width={ow} height={wallThick + 2} fill="#FFFFFF" stroke="#18181B" strokeWidth={1} />
+            {op.type === 'window' ? (
+              <line x1={ox} y1={oy + wallThick / 2} x2={ox + ow} y2={oy + wallThick / 2} stroke="#1D4ED8" strokeWidth={2} />
+            ) : (
+              <g stroke="#18181B" strokeWidth={1.1} fill="none">
+                <line x1={ox} y1={oy} x2={ox} y2={oy - ow} strokeWidth={2} />
+                <path d={`M ${ox} ${oy - ow} A ${ow} ${ow} 0 0 1 ${ox + ow} ${oy}`} strokeDasharray="3 3" />
+              </g>
+            )}
+          </g>
+        );
+      }
+      if (op.wall === 'north') {
+        // Top edge in plan (y = y0), looking from outside north: left is East (right in plan!)
+        const ox = x0 + bLen - off - ow;
+        const oy = y0;
+        return (
+          <g key={op.id}>
+            <rect x={ox} y={oy - 1} width={ow} height={wallThick + 2} fill="#FFFFFF" stroke="#18181B" strokeWidth={1} />
+            {op.type === 'window' ? (
+              <line x1={ox} y1={oy + wallThick / 2} x2={ox + ow} y2={oy + wallThick / 2} stroke="#1D4ED8" strokeWidth={2} />
+            ) : (
+              <g stroke="#18181B" strokeWidth={1.1} fill="none">
+                <line x1={ox + ow} y1={oy + wallThick} x2={ox + ow} y2={oy + wallThick + ow} strokeWidth={2} />
+                <path d={`M ${ox + ow} ${oy + wallThick + ow} A ${ow} ${ow} 0 0 1 ${ox} ${oy + wallThick}`} strokeDasharray="3 3" />
+              </g>
+            )}
+          </g>
+        );
+      }
+      if (op.wall === 'east') {
+        // Right edge in plan (x = x0 + bLen), looking from east: left is South (bottom), right is North (top)
+        const oy = y0 + bWid - off - ow;
+        const ox = x0 + bLen - wallThick;
+        return (
+          <g key={op.id}>
+            <rect x={ox - 1} y={oy} width={wallThick + 2} height={ow} fill="#FFFFFF" stroke="#18181B" strokeWidth={1} />
+            {op.type === 'window' ? (
+              <line x1={ox + wallThick / 2} y1={oy} x2={ox + wallThick / 2} y2={oy + ow} stroke="#1D4ED8" strokeWidth={2} />
+            ) : (
+              <g stroke="#18181B" strokeWidth={1.1} fill="none">
+                <line x1={ox} y1={oy + ow} x2={ox - ow} y2={oy + ow} strokeWidth={2} />
+                <path d={`M ${ox - ow} ${oy + ow} A ${ow} ${ow} 0 0 1 ${ox} ${oy}`} strokeDasharray="3 3" />
+              </g>
+            )}
+          </g>
+        );
+      }
+      // West: left edge in plan (x = x0), looking from west: left is North (top), right is South (bottom)
+      const oy = y0 + off;
+      const ox = x0;
+      return (
+        <g key={op.id}>
+          <rect x={ox - 1} y={oy} width={wallThick + 2} height={ow} fill="#FFFFFF" stroke="#18181B" strokeWidth={1} />
+          {op.type === 'window' ? (
+            <line x1={ox + wallThick / 2} y1={oy} x2={ox + wallThick / 2} y2={oy + ow} stroke="#1D4ED8" strokeWidth={2} />
+          ) : (
+            <g stroke="#18181B" strokeWidth={1.1} fill="none">
+              <line x1={ox + wallThick} y1={oy} x2={ox + wallThick + ow} y2={oy} strokeWidth={2} />
+              <path d={`M ${ox + wallThick + ow} ${oy} A ${ow} ${ow} 0 0 1 ${ox + wallThick} ${oy + ow}`} strokeDasharray="3 3" />
+            </g>
+          )}
+        </g>
+      );
+    };
+
+    return (
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+        <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
+        {/* Header text */}
+        <text x={24} y={30} fontSize={14} fontWeight={700} fill="#18181B">
+          PLANTEGNING — MÅLSATT
+        </text>
+        <text x={24} y={48} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+          BYA: {geometry.footprintAreaM2.toFixed(1)} m² · BRA: {geometry.internalAreaM2.toFixed(1)} m² · Veggtykkelse: {geometry.studDepthMm + 54} mm
+        </text>
+
+        {/* North arrow */}
+        <g transform={`translate(${W - 55}, 45)`}>
+          <circle cx={0} cy={0} r={18} fill="none" stroke="#18181B" strokeWidth={1.2} />
+          <polygon points="0,-14 -5,4 0,0 5,4" fill="#18181B" />
+          <text x={0} y={14} textAnchor="middle" fontSize={9} fontWeight={700} fill="#18181B">
+            N
+          </text>
+        </g>
+
+        {/* Dashed roof overhang outline */}
+        <rect
+          x={x0 - gOver}
+          y={y0 - eOver}
+          width={bLen + gOver * 2}
+          height={bWid + eOver * 2}
+          fill="none"
+          stroke="#9CA3AF"
+          strokeWidth={1}
+          strokeDasharray="6 4"
+        />
+
+        {/* Saltak ridge line */}
+        {config.roofType === 'saltak' && (
+          <line
+            x1={x0 - gOver}
+            y1={y0 + bWid / 2}
+            x2={x0 + bLen + gOver}
+            y2={y0 + bWid / 2}
+            stroke="#CBD5E1"
+            strokeWidth={1}
+            strokeDasharray="10 4 2 4"
+          />
+        )}
+
+        {/* Section A-A cut line */}
+        <line
+          x1={x0 + bLen * 0.5}
+          y1={y0 - eOver - 25}
+          x2={x0 + bLen * 0.5}
+          y2={y0 + bWid + eOver + 25}
+          stroke="#DC2626"
+          strokeWidth={1}
+          strokeDasharray="12 4 2 4"
+        />
+        <text x={x0 + bLen * 0.5 + 6} y={y0 - eOver - 12} fontSize={10} fontWeight={700} fill="#DC2626">
+          A
+        </text>
+        <text x={x0 + bLen * 0.5 + 6} y={y0 + bWid + eOver + 20} fontSize={10} fontWeight={700} fill="#DC2626">
+          A
+        </text>
+
+        {/* Outer wall fill & inner cavity */}
+        <rect x={x0} y={y0} width={bLen} height={bWid} fill="#E4E4E0" stroke="#18181B" strokeWidth={1.8} />
+        <rect
+          x={x0 + wallThick}
+          y={y0 + wallThick}
+          width={Math.max(10, bLen - wallThick * 2)}
+          height={Math.max(10, bWid - wallThick * 2)}
+          fill="#FFFFFF"
+          stroke="#18181B"
+          strokeWidth={1.3}
+        />
+
+        {/* Doors & Windows */}
+        {config.openings.map(renderOpeningInPlan)}
+
+        {/* Cardinal labels */}
+        <text x={x0 + bLen / 2} y={y0 - eOver - 8} textAnchor="middle" fontSize={10} fill="#52525B">
+          NORD (BAK)
+        </text>
+        <text x={x0 + bLen / 2} y={y0 + bWid + eOver + 16} textAnchor="middle" fontSize={10} fill="#52525B">
+          SØR (FRONT)
+        </text>
+        <text
+          x={x0 - gOver - 12}
+          y={y0 + bWid / 2}
+          textAnchor="middle"
+          fontSize={10}
+          fill="#52525B"
+          transform={`rotate(-90 ${x0 - gOver - 12} ${y0 + bWid / 2})`}
+        >
+          VEST
+        </text>
+        <text
+          x={x0 + bLen + gOver + 14}
+          y={y0 + bWid / 2}
+          textAnchor="middle"
+          fontSize={10}
+          fill="#52525B"
+          transform={`rotate(90 ${x0 + bLen + gOver + 14} ${y0 + bWid / 2})`}
+        >
+          ØST
+        </text>
+
+        {/* Inner room dimensions */}
+        <text
+          x={x0 + bLen / 2}
+          y={y0 + bWid / 2 - 4}
+          textAnchor="middle"
+          fontSize={12}
+          fontWeight={600}
+          fill="#18181B"
+        >
+          ROM / INNVENDIG
+        </text>
+        <text
+          x={x0 + bLen / 2}
+          y={y0 + bWid / 2 + 14}
+          textAnchor="middle"
+          fontSize={11}
+          fontFamily="JetBrains Mono, monospace"
+          fill="#52525B"
+        >
+          {config.lengthMm - geometry.studDepthMm * 2} × {config.widthMm - geometry.studDepthMm * 2} mm
+        </text>
+
+        {/* Outer Dimension Lines */}
+        <DimLine
+          x1={x0}
+          y1={y0 + bWid}
+          x2={x0 + bLen}
+          y2={y0 + bWid}
+          label={`${config.lengthMm} mm`}
+          offset={58}
+        />
+        <DimLine
+          x1={x0 - gOver}
+          y1={y0}
+          x2={x0 + bLen + gOver}
+          y2={y0}
+          label={`Taklengde ${config.lengthMm + config.gableOverhangMm * 2} mm`}
+          offset={-52}
+          color="#64748B"
+        />
+        <DimLine
+          x1={x0}
+          y1={y0}
+          x2={x0}
+          y2={y0 + bWid}
+          label={`${config.widthMm} mm`}
+          offset={-58}
+          vertical
+        />
+        <DimLine
+          x1={x0 + bLen}
+          y1={y0 - eOver}
+          x2={x0 + bLen}
+          y2={y0 + bWid + eOver}
+          label={`Takbredde ${config.widthMm + config.eaveOverhangMm * 2} mm`}
+          offset={54}
+          vertical
+          color="#64748B"
+        />
+      </svg>
+    );
+  },
+);
+FloorPlanSvg.displayName = 'FloorPlanSvg';
+
+// ============================================================================
+// 2. BJELKELAGSPLAN (Gulvbjelker & Pilarplassering)
+// ============================================================================
+const JoistPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; geometry: DerivedGeometry }>(
+  ({ config, geometry }, ref) => {
+    const W = 960;
+    const H = 640;
+    const padX = 140;
+    const padY = 120;
+    const scale = Math.min((W - padX * 2) / config.lengthMm, (H - padY * 2) / config.widthMm);
+    const bLen = config.lengthMm * scale;
+    const bWid = config.widthMm * scale;
+    const x0 = (W - bLen) / 2;
+    const y0 = (H - bWid) / 2;
+
+    const rimT = Math.max(4, 48 * scale);
+
+    return (
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+        <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
+        <text x={24} y={30} fontSize={14} fontWeight={700} fill="#18181B">
+          BJELKELAGSPLAN & FUNDAMENTERING
+        </text>
+        <text x={24} y={48} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+          Bjelker: {config.floorJoistDim} mm CC 600 ({geometry.joistXPositionsMm.length} stk) ·{' '}
+          {config.foundationType === 'pilars'
+            ? `Pilarer: ${geometry.pillarGrid.length} stk (c/c ca. ${config.pillarSpacingMm} mm)`
+            : 'Ringmur / plate på mark 200 mm'}
+        </text>
+
+        {/* Ringmur outline if ringmur */}
+        {config.foundationType === 'ringmur' && (
+          <rect
+            x={x0}
+            y={y0}
+            width={bLen}
+            height={bWid}
+            fill="none"
+            stroke="#9CA3AF"
+            strokeWidth={Math.max(10, 200 * scale)}
+            strokeOpacity={0.35}
+          />
+        )}
+
+        {/* Bearers (Bæredragere along Length) */}
+        {config.foundationType === 'pilars' &&
+          geometry.bearerZPositionsMm.map((zMm, idx) => {
+            const zy = y0 + (zMm + config.widthMm / 2) * scale;
+            const bearerW = Math.max(7, 96 * scale);
+            return (
+              <g key={`bearer-${idx}`}>
+                <rect
+                  x={x0}
+                  y={zy - bearerW / 2}
+                  width={bLen}
+                  height={bearerW}
+                  fill="#FDE68A"
+                  fillOpacity={0.55}
+                  stroke="#B45309"
+                  strokeWidth={1.1}
+                  strokeDasharray="5 3"
+                />
+              </g>
+            );
+          })}
+
+        {/* Kantbjelker */}
+        <rect x={x0} y={y0} width={bLen} height={rimT} fill="#F5D0A9" stroke="#78350F" strokeWidth={1.1} />
+        <rect
+          x={x0}
+          y={y0 + bWid - rimT}
+          width={bLen}
+          height={rimT}
+          fill="#F5D0A9"
+          stroke="#78350F"
+          strokeWidth={1.1}
+        />
+
+        {/* Gulvbjelker CC 600 */}
+        {geometry.joistXPositionsMm.map((xMm, idx) => {
+          const jx = x0 + (xMm + config.lengthMm / 2) * scale;
+          return (
+            <rect
+              key={`joist-${idx}`}
+              x={jx - rimT / 2}
+              y={y0 + rimT}
+              width={rimT}
+              height={bWid - rimT * 2}
+              fill="#F5D0A9"
+              stroke="#78350F"
+              strokeWidth={0.9}
+            />
+          );
+        })}
+
+        {/* CC 600 callout between 2nd and 3rd joist */}
+        {geometry.joistXPositionsMm.length >= 3 && (
+          <DimLine
+            x1={x0 + (geometry.joistXPositionsMm[1] + config.lengthMm / 2) * scale}
+            y1={y0 + bWid / 2}
+            x2={x0 + (geometry.joistXPositionsMm[2] + config.lengthMm / 2) * scale}
+            y2={y0 + bWid / 2}
+            label="CC 600"
+            offset={0}
+            color="#B45309"
+          />
+        )}
+
+        {/* Concrete Pillars & Søylesko */}
+        {config.foundationType === 'pilars' &&
+          geometry.pillarGrid.map((pt, idx) => {
+            const px = x0 + (pt.xMm + config.lengthMm / 2) * scale;
+            const py = y0 + (pt.zMm + config.widthMm / 2) * scale;
+            const r = Math.max(7, 100 * scale);
+            return (
+              <g key={`pil-${idx}`}>
+                <circle cx={px} cy={py} r={r} fill="#CBD5E1" fillOpacity={0.8} stroke="#1E293B" strokeWidth={1.3} />
+                <line x1={px - r - 3} y1={py} x2={px + r + 3} y2={py} stroke="#1D4ED8" strokeWidth={0.8} />
+                <line x1={px} y1={py - r - 3} x2={px} y2={py + r + 3} stroke="#1D4ED8" strokeWidth={0.8} />
+              </g>
+            );
+          })}
+
+        {/* Dimension lines */}
+        <DimLine x1={x0} y1={y0 + bWid} x2={x0 + bLen} y2={y0 + bWid} label={`${config.lengthMm} mm`} offset={52} />
+        <DimLine x1={x0} y1={y0} x2={x0} y2={y0 + bWid} label={`${config.widthMm} mm`} offset={-52} vertical />
+
+        {/* Legend */}
+        <g transform={`translate(${x0}, ${H - 32})`}>
+          <rect x={0} y={-8} width={14} height={10} fill="#F5D0A9" stroke="#78350F" />
+          <text x={20} y={1} fontSize={10} fill="#3F3F46">
+            Gulvbjelke {config.floorJoistDim}
+          </text>
+          {config.foundationType === 'pilars' && (
+            <>
+              <rect x={165} y={-8} width={18} height={10} fill="#FDE68A" stroke="#B45309" strokeDasharray="3 2" />
+              <text x={190} y={1} fontSize={10} fill="#3F3F46">
+                Bæredrager 2×48x198
+              </text>
+              <circle cx={330} cy={-3} r={6} fill="#CBD5E1" stroke="#1E293B" />
+              <text x={342} y={1} fontSize={10} fill="#3F3F46">
+                Betongpilar Ø200 + søylesko ({geometry.pillarGrid.length} stk)
+              </text>
+            </>
+          )}
+        </g>
+      </svg>
+    );
+  },
+);
+JoistPlanSvg.displayName = 'JoistPlanSvg';
+
+// ============================================================================
+// 3. 4 FASADETEGNINGER (Sør, Nord, Øst, Vest)
+// ============================================================================
+const ElevationsSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; geometry: DerivedGeometry }>(
+  ({ config, geometry }, ref) => {
+    const W = 980;
+    const H = 680;
+
+    const maxSpan = Math.max(config.lengthMm, config.widthMm) + config.gableOverhangMm * 2 + 400;
+    const maxHeight = geometry.totalHeightMm + 400;
+    const cellW = 420;
+    const cellH = 265;
+    const scale = Math.min((cellW - 70) / maxSpan, (cellH - 60) / maxHeight);
+
+    const drawSingleElevation = (
+      side: WallSide,
+      title: string,
+      cx: number,
+      baseY: number,
+    ) => {
+      const isGable = side === 'east' || side === 'west';
+      const wallLen = (isGable ? config.widthMm : config.lengthMm) * scale;
+      const wx0 = cx - wallLen / 2;
+
+      const floorY = baseY - geometry.floorTopY * scale;
+      const wallTopY = baseY - geometry.wallTopY * scale;
+      const ridgeH = geometry.ridgeHeightAboveWallMm * scale;
+      const rafterH = geometry.rafterHeightMm * scale;
+      const gOver = config.gableOverhangMm * scale;
+      const eOver = config.eaveOverhangMm * scale;
+
+      const openings = geometry.wallLayouts[side].openings;
+
+      // Cladding hatch lines
+      const hatchLines: React.ReactNode[] = [];
+      if (config.claddingType === 'horizontal') {
+        const step = Math.max(5, 140 * scale);
+        for (let y = floorY - step; y > wallTopY + 2; y -= step) {
+          hatchLines.push(
+            <line key={`h-${y}`} x1={wx0} y1={y} x2={wx0 + wallLen} y2={y} stroke="#D4D4CE" strokeWidth={0.7} />,
+          );
+        }
+      } else {
+        const step = Math.max(6, 180 * scale);
+        for (let x = wx0 + step; x < wx0 + wallLen - 2; x += step) {
+          hatchLines.push(
+            <line key={`v-${x}`} x1={x} y1={wallTopY} x2={x} y2={floorY} stroke="#D4D4CE" strokeWidth={0.7} />,
+          );
+        }
+      }
+
+      // Roof polygon points
+      let roofVisual: React.ReactNode = null;
+      if (config.roofType === 'saltak') {
+        if (!isGable) {
+          // Langvegg (Sør/Nord): rectangular roof slope facing viewer
+          const rx0 = wx0 - gOver;
+          const rw = wallLen + gOver * 2;
+          const roofTop = wallTopY - ridgeH - rafterH;
+          const eaveDrop = eOver * Math.tan(geometry.roofSlopeAngleRad) * scale;
+          const eaveBot = wallTopY + eaveDrop;
+          roofVisual = (
+            <g>
+              <rect x={rx0} y={roofTop} width={rw} height={eaveBot - roofTop} fill="#475569" stroke="#18181B" strokeWidth={1.3} />
+              {/* Israft board */}
+              <rect x={rx0} y={eaveBot - 5} width={rw} height={7} fill="#F8FAFC" stroke="#18181B" strokeWidth={1} />
+            </g>
+          );
+        } else {
+          // Gavl (Øst/Vest): triangular gable + sloped roof thickness + vindskier
+          const eaveDrop = eOver * Math.tan(geometry.roofSlopeAngleRad) * scale;
+          const peakY = wallTopY - ridgeH;
+          const eaveY = wallTopY + eaveDrop;
+          const roofThick = rafterH + 8;
+          roofVisual = (
+            <g>
+              {/* Gable triangle */}
+              <polygon
+                points={`${wx0},${wallTopY} ${wx0 + wallLen / 2},${peakY} ${wx0 + wallLen},${wallTopY}`}
+                fill="#F4F4F0"
+                stroke="#18181B"
+                strokeWidth={1.2}
+              />
+              {/* Vindskier / Roof slope outline */}
+              <polygon
+                points={`${wx0 - eOver},${eaveY} ${wx0 + wallLen / 2},${peakY} ${wx0 + wallLen + eOver},${eaveY} ${wx0 + wallLen + eOver},${eaveY - roofThick} ${wx0 + wallLen / 2},${peakY - roofThick} ${wx0 - eOver},${eaveY - roofThick}`}
+                fill="#F8FAFC"
+                stroke="#18181B"
+                strokeWidth={1.3}
+              />
+              {/* Top roofing cap */}
+              <polyline
+                points={`${wx0 - eOver - 2},${eaveY - roofThick} ${wx0 + wallLen / 2},${peakY - roofThick} ${wx0 + wallLen + eOver + 2},${eaveY - roofThick}`}
+                fill="none"
+                stroke="#334155"
+                strokeWidth={3.5}
+              />
+            </g>
+          );
+        }
+      } else {
+        // Pulttak (High at South, Low at North)
+        const eaveDrop = eOver * Math.tan(geometry.roofSlopeAngleRad) * scale;
+        const roofThick = rafterH + 8;
+        if (side === 'south') {
+          const highY = wallTopY - ridgeH;
+          roofVisual = (
+            <g>
+              <rect x={wx0} y={highY} width={wallLen} height={ridgeH} fill="#F4F4F0" stroke="#18181B" strokeWidth={1.1} />
+              <rect x={wx0 - gOver} y={highY - roofThick - eaveDrop} width={wallLen + gOver * 2} height={roofThick} fill="#F8FAFC" stroke="#18181B" strokeWidth={1.3} />
+            </g>
+          );
+        } else if (side === 'north') {
+          const highY = wallTopY - ridgeH;
+          const lowY = wallTopY + eaveDrop;
+          roofVisual = (
+            <g>
+              <rect x={wx0 - gOver} y={highY - roofThick - eaveDrop} width={wallLen + gOver * 2} height={lowY - (highY - roofThick - eaveDrop)} fill="#475569" stroke="#18181B" strokeWidth={1.3} />
+              <rect x={wx0 - gOver} y={lowY - 6} width={wallLen + gOver * 2} height={7} fill="#F8FAFC" stroke="#18181B" strokeWidth={1} />
+            </g>
+          );
+        } else {
+          // East or West sloped profile
+          const leftHigh = side === 'east';
+          const yL = leftHigh ? wallTopY - ridgeH : wallTopY;
+          const yR = leftHigh ? wallTopY : wallTopY - ridgeH;
+          const extYL = leftHigh ? yL - eaveDrop : yL + eaveDrop;
+          const extYR = leftHigh ? yR + eaveDrop : yR - eaveDrop;
+          roofVisual = (
+            <g>
+              <polygon
+                points={`${wx0},${wallTopY} ${wx0},${yL} ${wx0 + wallLen},${yR} ${wx0 + wallLen},${wallTopY}`}
+                fill="#F4F4F0"
+                stroke="#18181B"
+                strokeWidth={1.2}
+              />
+              <polygon
+                points={`${wx0 - eOver},${extYL} ${wx0 + wallLen + eOver},${extYR} ${wx0 + wallLen + eOver},${extYR - roofThick} ${wx0 - eOver},${extYL - roofThick}`}
+                fill="#F8FAFC"
+                stroke="#18181B"
+                strokeWidth={1.3}
+              />
+            </g>
+          );
+        }
+      }
+
+      return (
+        <g key={side}>
+          <text x={cx} y={baseY - maxHeight * scale + 6} textAnchor="middle" fontSize={11.5} fontWeight={700} fill="#18181B">
+            {title}
+          </text>
+
+          {/* Ground line */}
+          <line x1={wx0 - gOver - 24} y1={baseY} x2={wx0 + wallLen + gOver + 24} y2={baseY} stroke="#18181B" strokeWidth={1.6} />
+
+          {/* Foundation */}
+          {config.foundationType === 'pilars' ? (
+            <g fill="#CBD5E1" stroke="#334155" strokeWidth={1}>
+              {[0.08, 0.5, 0.92].map((t, i) => (
+                <rect
+                  key={i}
+                  x={wx0 + t * wallLen - 5}
+                  y={baseY - geometry.bearerBottomY * scale}
+                  width={10}
+                  height={geometry.bearerBottomY * scale}
+                />
+              ))}
+              {/* Floor rim */}
+              <rect x={wx0} y={floorY} width={wallLen} height={(geometry.floorTopY - geometry.bearerBottomY) * scale} fill="#D6C4A8" />
+            </g>
+          ) : (
+            <rect
+              x={wx0}
+              y={floorY}
+              width={wallLen}
+              height={geometry.floorTopY * scale}
+              fill="#CBD5E1"
+              stroke="#334155"
+              strokeWidth={1.1}
+            />
+          )}
+
+          {/* Main wall box */}
+          <rect x={wx0} y={wallTopY} width={wallLen} height={floorY - wallTopY} fill="#F4F4F0" stroke="#18181B" strokeWidth={1.3} />
+          {hatchLines}
+
+          {/* Openings */}
+          {openings.map((op) => {
+            const ox = wx0 + op.offsetMm * scale;
+            const ow = op.widthMm * scale;
+            const oh = op.heightMm * scale;
+            const oy = floorY - (op.sillHeightMm + op.heightMm) * scale;
+            return (
+              <g key={op.id}>
+                <rect
+                  x={ox}
+                  y={oy}
+                  width={ow}
+                  height={oh}
+                  fill={op.type === 'window' ? '#DBEAFE' : '#475569'}
+                  stroke="#18181B"
+                  strokeWidth={1.3}
+                />
+                {op.type === 'window' && op.widthMm >= 1200 && (
+                  <line x1={ox + ow / 2} y1={oy} x2={ox + ow / 2} y2={oy + oh} stroke="#18181B" strokeWidth={1} />
+                )}
+                {op.type === 'door' && (
+                  <circle cx={ox + ow - 5} cy={oy + oh * 0.52} r={1.8} fill="#E2E8F0" />
+                )}
+              </g>
+            );
+          })}
+
+          {roofVisual}
+
+          {/* Height label */}
+          <text
+            x={wx0 + wallLen + gOver + 18}
+            y={baseY - (geometry.totalHeightMm * scale) / 2}
+            fontSize={9.5}
+            fontFamily="JetBrains Mono, monospace"
+            fill="#1D4ED8"
+          >
+            H: {(geometry.totalHeightMm / 1000).toFixed(2)}m
+          </text>
+        </g>
+      );
+    };
+
+    return (
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+        <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
+        <text x={24} y={28} fontSize={14} fontWeight={700} fill="#18181B">
+          FASADETEGNINGER (NORD, SØR, ØST, VEST)
+        </text>
+        <text x={24} y={45} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+          Takvinkel: {config.roofAngleDeg}° · Kledning: {config.claddingType === 'horizontal' ? 'Liggende' : 'Stående'} · Mønehøyde: {geometry.totalHeightMm} mm
+        </text>
+
+        {drawSingleElevation('south', 'FASADE SØR (FRONT)', 255, 330)}
+        {drawSingleElevation('north', 'FASADE NORD (BAK)', 715, 330)}
+        {drawSingleElevation('east', 'FASADE ØST (GAVL)', 255, 620)}
+        {drawSingleElevation('west', 'FASADE VEST (GAVL)', 715, 620)}
+      </svg>
+    );
+  },
+);
+ElevationsSvg.displayName = 'ElevationsSvg';
+
+// ============================================================================
+// 4. DETALJERT PRINSIPPSNITT (Gulv, Vegg & Takfot / Israft)
+// ============================================================================
+const SectionDetailSvg = React.forwardRef<
+  SVGSVGElement,
+  { config: BuildingConfig; geometry: DerivedGeometry; layers: LayerVisibility }
+>(({ config, geometry, layers }, ref) => {
+  const W = 960;
+  const H = 660;
+
+  // Detail zoom of wall + floor + eave (takfot) on left/center, callouts on right
+  const baseX = 240;
+  const groundY = 580;
+  const scale = 0.145; // 1 mm = 0.145 px -> 2400 mm = 348 px
+
+  const floorTopY = groundY - geometry.floorTopY * scale;
+  const joistBotY = groundY - geometry.joistBottomY * scale;
+  const joistH = geometry.joistHeightMm * scale;
+  const deckT = geometry.floorDeckThicknessMm * scale;
+  const wallTopY = groundY - geometry.wallTopY * scale;
+  const studW = geometry.studDepthMm * scale;
+  const eaveOut = config.eaveOverhangMm * scale;
+  const slopeRad = geometry.roofSlopeAngleRad;
+  const rafterH = geometry.rafterHeightMm * scale;
+
+  // Outer wall X (facing left = exterior)
+  const wallInnerX = baseX + 120;
+  const wallOuterX = wallInnerX - studW;
+
+  const callout = (xTarget: number, yTarget: number, xText: number, yText: number, label: string, dim?: string) => (
+    <g>
+      <polyline
+        points={`${xTarget},${yTarget} ${(xTarget + xText) / 2},${yText} ${xText - 6},${yText}`}
+        fill="none"
+        stroke="#475569"
+        strokeWidth={1}
+      />
+      <circle cx={xTarget} cy={yTarget} r={2.8} fill="#1D4ED8" />
+      <text x={xText} y={yText + 3.5} fontSize={10.5} fontWeight={600} fill="#18181B">
+        {label}
+        {dim && (
+          <tspan fill="#1D4ED8" fontFamily="JetBrains Mono, monospace" fontWeight={500}>
+            {' '}
+            ({dim})
+          </tspan>
+        )}
+      </text>
+    </g>
+  );
+
+  // Roof slope helper from wallOuterX
+  const slopeDx = 240;
+  const slopeDy = slopeDx * Math.tan(slopeRad);
+  const eaveDx = eaveOut + 30;
+  const eaveDy = eaveDx * Math.tan(slopeRad);
+
+  return (
+    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+      <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
+      <text x={24} y={28} fontSize={14} fontWeight={700} fill="#18181B">
+        PRINSIPPSNITT A-A — GULV, VEGG & TAKFOT (ISRAFT)
+      </text>
+      <text x={24} y={45} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+        Viser aktive bygningslag · Takvinkel {config.roofAngleDeg}° · Raftutstikk {config.eaveOverhangMm} mm
+      </text>
+
+      {/* Ground Line */}
+      <line x1={60} y1={groundY} x2={520} y2={groundY} stroke="#18181B" strokeWidth={2} />
+      <text x={70} y={groundY + 16} fontSize={10} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+        Terreng +0.000
+      </text>
+
+      {/* 1. FUNDAMENT */}
+      {layers.fundament && (
+        <g>
+          {config.foundationType === 'pilars' ? (
+            <g>
+              <rect
+                x={wallOuterX + 5}
+                y={groundY - geometry.foundationTopY * scale}
+                width={32}
+                height={geometry.foundationTopY * scale + 18}
+                fill="#CBD5E1"
+                stroke="#1E293B"
+                strokeWidth={1.3}
+              />
+              {/* Søylesko */}
+              <rect
+                x={wallOuterX + 12}
+                y={groundY - geometry.bearerBottomY * scale - 10}
+                width={18}
+                height={18}
+                fill="#94A3B8"
+                stroke="#1E293B"
+              />
+              {callout(wallOuterX + 21, groundY - 12, 540, 560, 'Betongpilar Ø200 + søylesko')}
+            </g>
+          ) : (
+            <g>
+              <rect
+                x={wallOuterX - 6}
+                y={groundY - geometry.foundationTopY * scale}
+                width={studW + 14}
+                height={geometry.foundationTopY * scale + 18}
+                fill="#CBD5E1"
+                stroke="#1E293B"
+                strokeWidth={1.3}
+              />
+              <rect
+                x={wallOuterX + studW + 8}
+                y={groundY - 28}
+                width={130}
+                height={28}
+                fill="#E2E8F0"
+                stroke="#334155"
+              />
+              {callout(wallOuterX + 15, groundY - 18, 540, 560, 'Ringmur & plate på mark', 'B30 + EPS')}
+            </g>
+          )}
+        </g>
+      )}
+
+      {/* 2. GULVKONSTRUKSJON */}
+      {layers.gulv && (
+        <g>
+          {/* Bæredrager */}
+          {config.foundationType === 'pilars' && (
+            <rect
+              x={wallOuterX + 10}
+              y={groundY - geometry.bearerTopY * scale}
+              width={22}
+              height={geometry.bearerHeightMm * scale}
+              fill="#D9C39E"
+              stroke="#78350F"
+              strokeWidth={1.2}
+            />
+          )}
+
+          {/* Gulvbjelke + isolasjon */}
+          <rect
+            x={wallOuterX}
+            y={joistBotY - joistH}
+            width={220}
+            height={joistH}
+            fill={config.floorType === 'insulated' ? '#FEF08A' : '#F5D0A9'}
+            stroke="#78350F"
+            strokeWidth={1.2}
+          />
+          {/* Stubbeloft under */}
+          {config.floorType === 'insulated' && (
+            <rect x={wallOuterX} y={joistBotY} width={220} height={4} fill="#475569" />
+          )}
+          {/* Gulvspon / Terrassebord */}
+          <rect
+            x={wallOuterX}
+            y={floorTopY}
+            width={220}
+            height={deckT}
+            fill="#E0B684"
+            stroke="#78350F"
+            strokeWidth={1.2}
+          />
+
+          {callout(
+            wallInnerX + 60,
+            floorTopY + deckT / 2,
+            540,
+            490,
+            config.floorType === 'insulated' ? '22 mm gulvspon + isolasjon + stubbeloft' : '28x120 terrassebord (uisolert)',
+          )}
+          {callout(
+            wallInnerX + 40,
+            joistBotY - joistH / 2,
+            540,
+            522,
+            'Gulvbjelkelag CC 600',
+            `${config.floorJoistDim} mm`,
+          )}
+        </g>
+      )}
+
+      {/* 3. REISVERK (Veggstender, sviller, taksperre) */}
+      {layers.reisverk && (
+        <g>
+          {/* Bunnsvill */}
+          <rect x={wallOuterX} y={floorTopY - 8} width={studW} height={8} fill="#F5D0A9" stroke="#78350F" strokeWidth={1.1} />
+          {/* Stender + isolasjon */}
+          <rect
+            x={wallOuterX}
+            y={wallTopY + 16}
+            width={studW}
+            height={floorTopY - wallTopY - 24}
+            fill="#F5D0A9"
+            stroke="#78350F"
+            strokeWidth={1.2}
+          />
+          {/* Dobbel toppsvill */}
+          <rect x={wallOuterX} y={wallTopY + 8} width={studW} height={8} fill="#F5D0A9" stroke="#78350F" strokeWidth={1.1} />
+          <rect x={wallOuterX} y={wallTopY} width={studW} height={8} fill="#F5D0A9" stroke="#78350F" strokeWidth={1.1} />
+
+          {/* Taksperre */}
+          <polygon
+            points={`${wallOuterX - eaveDx},${wallTopY + eaveDy} ${wallInnerX + slopeDx},${wallTopY - slopeDy} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH} ${wallOuterX - eaveDx},${wallTopY + eaveDy - rafterH}`}
+            fill="#F5D0A9"
+            stroke="#78350F"
+            strokeWidth={1.3}
+          />
+
+          {callout(wallOuterX + studW / 2, (floorTopY + wallTopY) / 2, 540, 380, 'Stenderverk CC 600 + dobbel toppsvill', `${config.studDim} mm`)}
+          {callout(wallInnerX + 90, wallTopY - 32 - rafterH / 2, 540, 225, 'Taksperre CC 600', `${config.rafterDim} mm`)}
+        </g>
+      )}
+
+      {/* 4. VINDSPERRE & UNDERTAK */}
+      {layers.vindsperre && (
+        <g>
+          <rect x={wallOuterX - 4} y={wallTopY} width={4} height={floorTopY - wallTopY} fill="#475569" />
+          {/* Undertak rupanel */}
+          <polygon
+            points={`${wallOuterX - eaveDx},${wallTopY + eaveDy - rafterH} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH - 5} ${wallOuterX - eaveDx},${wallTopY + eaveDy - rafterH - 5}`}
+            fill="#94A3B8"
+            stroke="#334155"
+            strokeWidth={0.8}
+          />
+          {callout(wallOuterX - 2, (floorTopY + wallTopY) / 2 - 40, 540, 345, 'Vindsperre yttervegg', '12 mm / duk')}
+          {callout(wallInnerX + 60, wallTopY - 24 - rafterH - 3, 540, 190, 'Undertak rupanel + papp', '18x120 mm')}
+        </g>
+      )}
+
+      {/* 5. LEKTING & KLEDNING */}
+      {layers.kledning && (
+        <g>
+          {/* Vegg utlekting + kledning */}
+          <rect x={wallOuterX - 9} y={wallTopY} width={5} height={floorTopY - wallTopY} fill="#E2E8F0" stroke="#94A3B8" strokeWidth={0.6} />
+          <rect x={wallOuterX - 15} y={wallTopY} width={6} height={floorTopY - wallTopY} fill="#64748B" stroke="#18181B" strokeWidth={1} />
+
+          {/* Tak sløyfe + lekt */}
+          <polygon
+            points={`${wallOuterX - eaveDx},${wallTopY + eaveDy - rafterH - 5} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH - 5} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH - 13} ${wallOuterX - eaveDx},${wallTopY + eaveDy - rafterH - 13}`}
+            fill="#FDE68A"
+            stroke="#78350F"
+            strokeWidth={0.8}
+          />
+          {callout(wallOuterX - 12, (floorTopY + wallTopY) / 2 - 90, 540, 310, `Utlekting 23x48 + ${config.claddingType === 'horizontal' ? 'liggende' : 'stående'} kledning`)}
+          {callout(wallInnerX + 35, wallTopY - 14 - rafterH - 9, 540, 155, 'Sløyfer 23x48 + taklekter 30x48')}
+        </g>
+      )}
+
+      {/* 6. DETALJER & TEKKING (Israft, takrenne, tekking) */}
+      {layers.detaljer && (
+        <g>
+          {/* Taktekking */}
+          <polygon
+            points={`${wallOuterX - eaveDx - 6},${wallTopY + eaveDy - rafterH - 13} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH - 13} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH - 22} ${wallOuterX - eaveDx - 6},${wallTopY + eaveDy - rafterH - 22}`}
+            fill="#1E293B"
+          />
+          {/* Israft / Takfotbord */}
+          <rect
+            x={wallOuterX - eaveDx - 5}
+            y={wallTopY + eaveDy - rafterH - 10}
+            width={6}
+            height={28}
+            fill="#FFFFFF"
+            stroke="#18181B"
+            strokeWidth={1.1}
+          />
+          {/* Takrenne */}
+          <path
+            d={`M ${wallOuterX - eaveDx - 18} ${wallTopY + eaveDy - rafterH - 4} Q ${wallOuterX - eaveDx - 12} ${wallTopY + eaveDy - rafterH + 8} ${wallOuterX - eaveDx - 5} ${wallTopY + eaveDy - rafterH - 4}`}
+            fill="#CBD5E1"
+            stroke="#1E293B"
+            strokeWidth={1.2}
+          />
+          {callout(wallInnerX + 10, wallTopY - 6 - rafterH - 17, 540, 120, `Taktekking (${config.roofingMaterial})`)}
+          {callout(wallOuterX - eaveDx - 10, wallTopY + eaveDy - rafterH + 4, 540, 265, 'Israft (takfotbord) 22x148 + takrenne')}
+        </g>
+      )}
+
+      {/* Wall height dimension */}
+      <DimLine
+        x1={wallOuterX - 45}
+        y1={wallTopY}
+        x2={wallOuterX - 45}
+        y2={floorTopY}
+        label={`Vegghøyde ${config.wallHeightMm} mm`}
+        offset={-40}
+        vertical
+      />
+    </svg>
+  );
+});
+SectionDetailSvg.displayName = 'SectionDetailSvg';

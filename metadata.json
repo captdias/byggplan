@@ -1,0 +1,6 @@
+{
+  "name": "ByggPlan — Norsk Parametrisk Byggetegning",
+  "description": "Komplett parametrisk byggetegnings- og kalkyleverktøy for småhus, boder og anneks etter norsk byggeskikk med 3D-modell, målsatte 2D-tegninger, kapp-liste og priskalkyle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

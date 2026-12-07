@@ -1,0 +1,620 @@
+import React, { useState } from 'react';
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import {
+  BuildingConfig,
+  CladdingType,
+  FloorJoistDim,
+  FloorType,
+  FoundationType,
+  LayerVisibility,
+  Opening,
+  OpeningType,
+  RafterDim,
+  RoofingMaterial,
+  RoofType,
+  StudDim,
+  WallSide,
+} from '../types/building';
+import { clampOpeningToWall, getWallLength } from '../engine/calculations';
+import { WALL_LABELS } from '../engine/presets';
+
+interface ControlPanelProps {
+  config: BuildingConfig;
+  onChangeConfig: (updater: (prev: BuildingConfig) => BuildingConfig) => void;
+  layers: LayerVisibility;
+  onChangeLayers: (updater: (prev: LayerVisibility) => LayerVisibility) => void;
+}
+
+type SectionId = 'dimensions' | 'foundation' | 'walls' | 'roof' | 'openings' | 'layers';
+
+const SliderField: React.FC<{
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit: string;
+  onChange: (val: number) => void;
+}> = ({ label, value, min, max, step, unit, onChange }) => (
+  <div className="space-y-1.5">
+    <div className="flex items-center justify-between text-xs">
+      <span className="font-medium text-zinc-700">{label}</span>
+      <span className="font-mono font-semibold text-zinc-950">
+        {value} {unit}
+      </span>
+    </div>
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      className="w-full"
+    />
+  </div>
+);
+
+export const ControlPanel: React.FC<ControlPanelProps> = ({
+  config,
+  onChangeConfig,
+  layers,
+  onChangeLayers,
+}) => {
+  const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
+    dimensions: true,
+    foundation: false,
+    walls: false,
+    roof: false,
+    openings: false,
+    layers: true,
+  });
+
+  const toggleSection = (id: SectionId) => {
+    setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const addOpening = (type: OpeningType) => {
+    const defaultWall: WallSide = 'south';
+    const wallLen = getWallLength(config, defaultWall);
+    const widthMm = type === 'door' ? 1000 : 1200;
+    const heightMm = type === 'door' ? Math.min(2100, config.wallHeightMm - 250) : 1100;
+    const sillHeightMm = type === 'door' ? 0 : 850;
+    const raw: Opening = {
+      id: `op-${Date.now()}`,
+      wall: defaultWall,
+      type,
+      offsetMm: Math.max(200, Math.round((wallLen - widthMm) / 2)),
+      widthMm,
+      heightMm,
+      sillHeightMm,
+    };
+    const sanitized = clampOpeningToWall(raw, wallLen, config.wallHeightMm);
+    onChangeConfig((prev) => ({ ...prev, openings: [...prev.openings, sanitized] }));
+  };
+
+  const updateOpening = (id: string, patch: Partial<Opening>) => {
+    onChangeConfig((prev) => ({
+      ...prev,
+      openings: prev.openings.map((o) => {
+        if (o.id !== id) return o;
+        const merged = { ...o, ...patch };
+        if (patch.type === 'door') merged.sillHeightMm = 0;
+        const wLen = getWallLength(prev, merged.wall);
+        return clampOpeningToWall(merged, wLen, prev.wallHeightMm);
+      }),
+    }));
+  };
+
+  const removeOpening = (id: string) => {
+    onChangeConfig((prev) => ({
+      ...prev,
+      openings: prev.openings.filter((o) => o.id !== id),
+    }));
+  };
+
+  const SectionHeader: React.FC<{ id: SectionId; title: string; summary?: string }> = ({
+    id,
+    title,
+    summary,
+  }) => {
+    const isOpen = openSections[id];
+    return (
+      <button
+        type="button"
+        onClick={() => toggleSection(id)}
+        className="w-full flex items-center justify-between px-4 py-3 text-left bg-white hover:bg-zinc-50 transition-colors"
+      >
+        <div className="min-w-0">
+          <div className="text-xs font-bold tracking-tight text-zinc-900">{title}</div>
+          {!isOpen && summary && (
+            <div className="text-[11px] text-zinc-500 truncate mt-0.5">{summary}</div>
+          )}
+        </div>
+        {isOpen ? (
+          <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+        ) : (
+          <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <aside className="flex-1 w-full min-h-0 bg-white overflow-y-auto divide-y divide-zinc-200">
+      {/* 1. HOVEDMÅL */}
+      <div>
+        <SectionHeader
+          id="dimensions"
+          title="01. Hovedmål"
+          summary={`${config.lengthMm} × ${config.widthMm} × ${config.wallHeightMm} mm`}
+        />
+        {openSections.dimensions && (
+          <div className="px-4 pb-4 pt-1 space-y-3.5">
+            <SliderField
+              label="Lengde (langvegger)"
+              value={config.lengthMm}
+              min={2400}
+              max={10800}
+              step={100}
+              unit="mm"
+              onChange={(v) => onChangeConfig((p) => ({ ...p, lengthMm: v }))}
+            />
+            <SliderField
+              label="Bredde (gavlvegger)"
+              value={config.widthMm}
+              min={2000}
+              max={7200}
+              step={100}
+              unit="mm"
+              onChange={(v) => onChangeConfig((p) => ({ ...p, widthMm: v }))}
+            />
+            <SliderField
+              label="Innvendig vegghøyde"
+              value={config.wallHeightMm}
+              min={1900}
+              max={3200}
+              step={50}
+              unit="mm"
+              onChange={(v) => onChangeConfig((p) => ({ ...p, wallHeightMm: v }))}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* 2. FUNDAMENT OG GULV */}
+      <div>
+        <SectionHeader
+          id="foundation"
+          title="02. Fundament og gulv"
+          summary={`${config.foundationType === 'pilars' ? 'Søylesko' : 'Ringmur'} · ${config.floorJoistDim}`}
+        />
+        {openSections.foundation && (
+          <div className="px-4 pb-4 pt-1 space-y-3.5">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">Fundamenttype</label>
+              <select
+                value={config.foundationType}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({ ...p, foundationType: e.target.value as FoundationType }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="pilars">Betongpilarer / søylesko</option>
+                <option value="ringmur">Ringmur / plate på mark</option>
+              </select>
+            </div>
+
+            {config.foundationType === 'pilars' && (
+              <SliderField
+                label="Maks pilaravstand (langs drager)"
+                value={config.pillarSpacingMm}
+                min={1200}
+                max={2400}
+                step={100}
+                unit="mm"
+                onChange={(v) => onChangeConfig((p) => ({ ...p, pillarSpacingMm: v }))}
+              />
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">
+                Gulvbjelkedimensjon (CC 600 mm)
+              </label>
+              <select
+                value={config.floorJoistDim}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({ ...p, floorJoistDim: e.target.value as FloorJoistDim }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="48x148">48 × 148 mm (C24 + kantbjelker)</option>
+                <option value="48x198">48 × 198 mm (C24 + kantbjelker)</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">Gulvoppbygging</label>
+              <select
+                value={config.floorType}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({ ...p, floorType: e.target.value as FloorType }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="insulated">Isolert gulv (stubbeloft, isolasjon, 22 mm spon)</option>
+                <option value="uninsulated">Uisolert tregulv / 28×120 terrassebord</option>
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. VEGGER */}
+      <div>
+        <SectionHeader
+          id="walls"
+          title="03. Vegger og kledning"
+          summary={`${config.studDim} CC600 · ${config.claddingType === 'horizontal' ? 'Liggende' : 'Stående'}`}
+        />
+        {openSections.walls && (
+          <div className="px-4 pb-4 pt-1 space-y-3.5">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">
+                Stenderdimensjon (CC 600 mm + utveksling)
+              </label>
+              <select
+                value={config.studDim}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({ ...p, studDim: e.target.value as StudDim }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="48x98">48 × 98 mm (standard bod / uisolert)</option>
+                <option value="48x148">48 × 148 mm (isolert anneks / småhus)</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">Ytterkledning</label>
+              <select
+                value={config.claddingType}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({ ...p, claddingType: e.target.value as CladdingType }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="vertical">Stående tømmermannskledning (19×148 + 19×98)</option>
+                <option value="horizontal">Liggende dobbelfals kledning (19×148)</option>
+              </select>
+            </div>
+            <p className="text-[11px] text-zinc-500 leading-relaxed">
+              Bunnsvill, dobbel toppsvill og utveksling (sidestendere, overligger og losholt) beregnes automatisk.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* 4. TAK */}
+      <div>
+        <SectionHeader
+          id="roof"
+          title="04. Takkonstruksjon"
+          summary={`${config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} ${config.roofAngleDeg}° · ${config.rafterDim}`}
+        />
+        {openSections.roof && (
+          <div className="px-4 pb-4 pt-1 space-y-3.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-zinc-700">Takform</label>
+                <select
+                  value={config.roofType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as RoofType;
+                    onChangeConfig((p) => ({
+                      ...p,
+                      roofType: nextType,
+                      roofAngleDeg:
+                        nextType === 'pulttak' && p.roofAngleDeg > 18
+                          ? 10
+                          : nextType === 'saltak' && p.roofAngleDeg < 14
+                            ? 22
+                            : p.roofAngleDeg,
+                    }));
+                  }}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="saltak">Saltak</option>
+                  <option value="pulttak">Pulttak</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-zinc-700">Taksperrer</label>
+                <select
+                  value={config.rafterDim}
+                  onChange={(e) =>
+                    onChangeConfig((p) => ({ ...p, rafterDim: e.target.value as RafterDim }))
+                  }
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="48x148">48 × 148 mm</option>
+                  <option value="48x198">48 × 198 mm</option>
+                  <option value="48x223">48 × 223 mm</option>
+                </select>
+              </div>
+            </div>
+
+            <SliderField
+              label="Takvinkel"
+              value={config.roofAngleDeg}
+              min={5}
+              max={42}
+              step={1}
+              unit="°"
+              onChange={(v) => onChangeConfig((p) => ({ ...p, roofAngleDeg: v }))}
+            />
+
+            <SliderField
+              label="Utstikk langvegger (raft)"
+              value={config.eaveOverhangMm}
+              min={150}
+              max={800}
+              step={50}
+              unit="mm"
+              onChange={(v) => onChangeConfig((p) => ({ ...p, eaveOverhangMm: v }))}
+            />
+
+            <SliderField
+              label="Utstikk gavler"
+              value={config.gableOverhangMm}
+              min={150}
+              max={800}
+              step={50}
+              unit="mm"
+              onChange={(v) => onChangeConfig((p) => ({ ...p, gableOverhangMm: v }))}
+            />
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">Taktekking</label>
+              <select
+                value={config.roofingMaterial}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({
+                    ...p,
+                    roofingMaterial: e.target.value as RoofingMaterial,
+                  }))
+                }
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="takstein">Betongtakstein (dobbeltkrum)</option>
+                <option value="shingel">Takshingel (skifergrå)</option>
+                <option value="metallplater">Metallplater (stålplatetak)</option>
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 5. DØRER OG VINDUER */}
+      <div>
+        <SectionHeader
+          id="openings"
+          title="05. Dører og vinduer"
+          summary={`${config.openings.filter((o) => o.type === 'door').length} dør · ${config.openings.filter((o) => o.type === 'window').length} vindu`}
+        />
+        {openSections.openings && (
+          <div className="px-4 pb-4 pt-1 space-y-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => addOpening('door')}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Legg til dør</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => addOpening('window')}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Legg til vindu</span>
+              </button>
+            </div>
+
+            {config.openings.length === 0 ? (
+              <div className="text-xs text-zinc-500 py-2 text-center border border-dashed border-zinc-200 rounded-lg">
+                Ingen dører eller vinduer lagt til ennå.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {config.openings.map((op, idx) => {
+                  const wallLen = getWallLength(config, op.wall);
+                  const maxOffset = Math.max(150, wallLen - 150 - op.widthMm);
+                  return (
+                    <div
+                      key={op.id}
+                      className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-zinc-900">
+                            {op.type === 'door' ? 'Dør' : 'Vindu'} #{idx + 1}
+                          </span>
+                          <select
+                            value={op.wall}
+                            onChange={(e) =>
+                              updateOpening(op.id, { wall: e.target.value as WallSide })
+                            }
+                            className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11px] text-zinc-800"
+                          >
+                            {(Object.keys(WALL_LABELS) as WallSide[]).map((w) => (
+                              <option key={w} value={w}>
+                                {WALL_LABELS[w]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeOpening(op.id)}
+                          title="Fjern åpning"
+                          className="p-1 text-zinc-400 hover:text-red-600 transition-colors"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <SliderField
+                        label="Plassering fra venstre"
+                        value={op.offsetMm}
+                        min={150}
+                        max={maxOffset}
+                        step={50}
+                        unit="mm"
+                        onChange={(v) => updateOpening(op.id, { offsetMm: v })}
+                      />
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <SliderField
+                          label="Bredde"
+                          value={op.widthMm}
+                          min={500}
+                          max={Math.min(2400, wallLen - 300)}
+                          step={50}
+                          unit="mm"
+                          onChange={(v) => updateOpening(op.id, { widthMm: v })}
+                        />
+                        <SliderField
+                          label="Høyde"
+                          value={op.heightMm}
+                          min={500}
+                          max={Math.max(600, config.wallHeightMm - 250 - op.sillHeightMm)}
+                          step={50}
+                          unit="mm"
+                          onChange={(v) => updateOpening(op.id, { heightMm: v })}
+                        />
+                      </div>
+                      {op.type === 'window' && (
+                        <SliderField
+                          label="Brystningshøyde (fra gulv)"
+                          value={op.sillHeightMm}
+                          min={200}
+                          max={Math.max(300, config.wallHeightMm - op.heightMm - 250)}
+                          step={50}
+                          unit="mm"
+                          onChange={(v) => updateOpening(op.id, { sillHeightMm: v })}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 6. BYGNINGSLAG (3D og Snitt) */}
+      <div>
+        <SectionHeader id="layers" title="06. Bygningslag (3D og snitt)" />
+        {openSections.layers && (
+          <div className="px-4 pb-4 pt-1 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-1">
+              <span>Skjul/vis lag for å inspisere konstruksjonen</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeLayers(() => ({
+                      fundament: true,
+                      gulv: true,
+                      reisverk: true,
+                      vindsperre: true,
+                      kledning: true,
+                      detaljer: true,
+                    }))
+                  }
+                  className="text-blue-700 hover:underline font-medium"
+                >
+                  Alle
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeLayers(() => ({
+                      fundament: true,
+                      gulv: true,
+                      reisverk: true,
+                      vindsperre: false,
+                      kledning: false,
+                      detaljer: false,
+                    }))
+                  }
+                  className="text-blue-700 hover:underline font-medium"
+                >
+                  Råbygg
+                </button>
+              </div>
+            </div>
+
+            {(
+              [
+                {
+                  key: 'fundament',
+                  label: 'Fundament',
+                  sub: 'Søylesko/pilarer eller ringmur',
+                },
+                {
+                  key: 'gulv',
+                  label: 'Gulvkonstruksjon',
+                  sub: 'Dragere, bjelkelag, stubbeloft & gulvspon',
+                },
+                {
+                  key: 'reisverk',
+                  label: 'Reisverk',
+                  sub: 'Stenderverk CC 600 og taksperrer',
+                },
+                {
+                  key: 'vindsperre',
+                  label: 'Vindsperre og undertak',
+                  sub: 'Vindsperre yttervegg & rupanel/undertak',
+                },
+                {
+                  key: 'kledning',
+                  label: 'Lekting og kledning',
+                  sub: 'Sløyfer, taklekter, utlekting & ytterkledning',
+                },
+                {
+                  key: 'detaljer',
+                  label: 'Detaljer og tekking',
+                  sub: 'Israft, doble vindskier, vannbord & taktekking',
+                },
+              ] as const
+            ).map((item) => (
+              <label
+                key={item.key}
+                className="flex items-start gap-2.5 p-2 rounded-lg hover:bg-zinc-50 cursor-pointer transition-colors"
+              >
+                <input
+                  type="checkbox"
+                  checked={layers[item.key]}
+                  onChange={(e) =>
+                    onChangeLayers((prev) => ({ ...prev, [item.key]: e.target.checked }))
+                  }
+                  className="mt-0.5 rounded border-zinc-300 text-blue-700 focus:ring-blue-600"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-zinc-900">{item.label}</div>
+                  <div className="text-[11px] text-zinc-500 leading-snug">{item.sub}</div>
+                </div>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};

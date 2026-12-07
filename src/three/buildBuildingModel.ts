@@ -1,0 +1,1191 @@
+import * as THREE from 'three';
+import {
+  BuildingConfig,
+  DerivedGeometry,
+  LayerVisibility,
+  Opening,
+  WallFrameLayout,
+  WallSide,
+} from '../types/building';
+import { MaterialLibrary } from './textures';
+
+export interface ExplodablePart {
+  object: THREE.Object3D;
+  basePos: THREE.Vector3;
+  explodeOffset: THREE.Vector3;
+  layerKey: keyof LayerVisibility;
+}
+
+export interface BuiltBuildingModel {
+  root: THREE.Group;
+  parts: ExplodablePart[];
+  dispose: () => void;
+}
+
+const MM = 0.001; // 1 mm = 0.001 m
+
+function createBoxMesh(
+  w: number,
+  h: number,
+  d: number,
+  material: THREE.Material,
+  geometries: THREE.BufferGeometry[],
+  castShadow = true,
+  receiveShadow = true,
+): THREE.Mesh {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  geometries.push(geo);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = receiveShadow;
+  return mesh;
+}
+
+/**
+ * Subtract 1D intervals [a, b] from [min, max]
+ */
+function subtractIntervals(
+  min: number,
+  max: number,
+  holes: Array<[number, number]>,
+): Array<[number, number]> {
+  let intervals: Array<[number, number]> = [[min, max]];
+  for (const [hMin, hMax] of holes) {
+    const next: Array<[number, number]> = [];
+    for (const [s, e] of intervals) {
+      if (hMax <= s || hMin >= e) {
+        next.push([s, e]);
+      } else {
+        if (hMin > s) next.push([s, hMin]);
+        if (hMax < e) next.push([hMax, e]);
+      }
+    }
+    intervals = next;
+  }
+  return intervals.filter(([s, e]) => e - s > 0.015);
+}
+
+/**
+ * Create an extruded wall sheet with rectangular holes for openings (and optional gable slope top)
+ */
+function createWallSheetWithHoles(
+  wallLenM: number,
+  baseHeightM: number,
+  thicknessM: number,
+  openings: Opening[],
+  gablePeakExtraM: number, // >0 if triangle on top (saltak) or slope (pulttak)
+  roofType: 'saltak' | 'pulttak',
+  isEastOrWest: boolean,
+  side: WallSide,
+  material: THREE.Material,
+  geometries: THREE.BufferGeometry[],
+): THREE.Mesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(wallLenM, 0);
+
+  if (isEastOrWest && gablePeakExtraM > 0.005) {
+    if (roofType === 'saltak') {
+      shape.lineTo(wallLenM, baseHeightM);
+      shape.lineTo(wallLenM / 2, baseHeightM + gablePeakExtraM);
+      shape.lineTo(0, baseHeightM);
+    } else {
+      // Pulttak: high at South (+Z), low at North (-Z)
+      // On East (+X) looking from outside: left is South (+Z, high), right is North (-Z, low)
+      // On West (-X) looking from outside: left is North (-Z, low), right is South (+Z, high)
+      if (side === 'east') {
+        shape.lineTo(wallLenM, baseHeightM);
+        shape.lineTo(0, baseHeightM + gablePeakExtraM);
+      } else {
+        shape.lineTo(wallLenM, baseHeightM + gablePeakExtraM);
+        shape.lineTo(0, baseHeightM);
+      }
+    }
+  } else if (!isEastOrWest && roofType === 'pulttak' && side === 'south' && gablePeakExtraM > 0.005) {
+    shape.lineTo(wallLenM, baseHeightM + gablePeakExtraM);
+    shape.lineTo(0, baseHeightM + gablePeakExtraM);
+  } else {
+    shape.lineTo(wallLenM, baseHeightM);
+    shape.lineTo(0, baseHeightM);
+  }
+  shape.closePath();
+
+  for (const op of openings) {
+    const ox = op.offsetMm * MM;
+    const oy = op.sillHeightMm * MM;
+    const ow = op.widthMm * MM;
+    const oh = op.heightMm * MM;
+    const hole = new THREE.Path();
+    hole.moveTo(ox, oy);
+    hole.lineTo(ox + ow, oy);
+    hole.lineTo(ox + ow, oy + oh);
+    hole.lineTo(ox, oy + oh);
+    hole.closePath();
+    shape.holes.push(hole);
+  }
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thicknessM,
+    bevelEnabled: false,
+  });
+  geometries.push(geo);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Helper to place a wall-local group in world coordinates so local +X is left->right when viewed from outside,
+ * local +Y is up from floorTopY, and local +Z points outward from the building.
+ */
+function positionWallGroup(
+  group: THREE.Group,
+  side: WallSide,
+  lengthM: number,
+  widthM: number,
+  floorTopY: number,
+  wallOffsetFromCenterM: number, // distance from center to inner face of wall layer
+) {
+  if (side === 'south') {
+    group.position.set(-lengthM / 2, floorTopY, wallOffsetFromCenterM);
+    group.rotation.y = 0;
+  } else if (side === 'north') {
+    group.position.set(lengthM / 2, floorTopY, -wallOffsetFromCenterM);
+    group.rotation.y = Math.PI;
+  } else if (side === 'east') {
+    group.position.set(wallOffsetFromCenterM, floorTopY, widthM / 2);
+    group.rotation.y = Math.PI / 2;
+  } else {
+    group.position.set(-wallOffsetFromCenterM, floorTopY, -widthM / 2);
+    group.rotation.y = -Math.PI / 2;
+  }
+}
+
+export function buildBuildingModel(
+  config: BuildingConfig,
+  geometry: DerivedGeometry,
+  materials: MaterialLibrary,
+): BuiltBuildingModel {
+  const root = new THREE.Group();
+  const geometries: THREE.BufferGeometry[] = [];
+  const parts: ExplodablePart[] = [];
+
+  const lengthM = config.lengthMm * MM;
+  const widthM = config.widthMm * MM;
+  const wallH = config.wallHeightMm * MM;
+  const studDepthM = geometry.studDepthMm * MM;
+  const joistH = geometry.joistHeightMm * MM;
+  const deckT = geometry.floorDeckThicknessMm * MM;
+  const floorTopY = geometry.floorTopY * MM;
+  const wallTopY = geometry.wallTopY * MM;
+  const ridgeExtraM = geometry.ridgeHeightAboveWallMm * MM;
+  const rafterH = geometry.rafterHeightMm * MM;
+  const gableOverhangM = config.gableOverhangMm * MM;
+  const eaveOverhangM = config.eaveOverhangMm * MM;
+
+  const registerPart = (
+    object: THREE.Object3D,
+    layerKey: keyof LayerVisibility,
+    explodeOffset: THREE.Vector3,
+  ) => {
+    root.add(object);
+    parts.push({
+      object,
+      basePos: object.position.clone(),
+      explodeOffset,
+      layerKey,
+    });
+  };
+
+  // =========================================================================
+  // 1. FUNDAMENT (Pilars + Søylesko OR Ringmur)
+  // =========================================================================
+  const fundamentGroup = new THREE.Group();
+  if (config.foundationType === 'pilars') {
+    const pierRadius = 0.1;
+    const pierHeight = 0.24;
+    const pierGeo = new THREE.CylinderGeometry(pierRadius, pierRadius * 1.06, pierHeight, 16);
+    geometries.push(pierGeo);
+
+    const shoeBaseGeo = new THREE.BoxGeometry(0.105, 0.012, 0.11);
+    const shoeFlangeGeo = new THREE.BoxGeometry(0.008, 0.085, 0.105);
+    const shoeStemGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.055, 10);
+    geometries.push(shoeBaseGeo, shoeFlangeGeo, shoeStemGeo);
+
+    for (const pt of geometry.pillarGrid) {
+      const px = pt.xMm * MM;
+      const pz = pt.zMm * MM;
+
+      const pier = new THREE.Mesh(pierGeo, materials.concrete);
+      pier.position.set(px, pierHeight / 2 - 0.02, pz);
+      pier.castShadow = true;
+      pier.receiveShadow = true;
+      fundamentGroup.add(pier);
+
+      // Galvanized søylesko
+      const stem = new THREE.Mesh(shoeStemGeo, materials.steel);
+      stem.position.set(px, 0.24, pz);
+      fundamentGroup.add(stem);
+
+      const uBase = new THREE.Mesh(shoeBaseGeo, materials.steel);
+      uBase.position.set(px, geometry.bearerBottomY * MM - 0.004, pz);
+      fundamentGroup.add(uBase);
+
+      const f1 = new THREE.Mesh(shoeFlangeGeo, materials.steel);
+      f1.position.set(px, geometry.bearerBottomY * MM + 0.04, pz - 0.052);
+      const f2 = new THREE.Mesh(shoeFlangeGeo, materials.steel);
+      f2.position.set(px, geometry.bearerBottomY * MM + 0.04, pz + 0.052);
+      fundamentGroup.add(f1, f2);
+    }
+  } else {
+    // Ringmur perimeter concrete wall (200 mm thick, 300 mm high)
+    const wallThick = 0.2;
+    const ringH = 0.3;
+    const frontBack = createBoxMesh(lengthM, ringH, wallThick, materials.concrete, geometries);
+    const front = frontBack.clone();
+    front.position.set(0, ringH / 2, widthM / 2 - wallThick / 2);
+    const back = frontBack.clone();
+    back.position.set(0, ringH / 2, -widthM / 2 + wallThick / 2);
+
+    const sideM = createBoxMesh(
+      wallThick,
+      ringH,
+      Math.max(0.1, widthM - wallThick * 2),
+      materials.concrete,
+      geometries,
+    );
+    const left = sideM.clone();
+    left.position.set(-lengthM / 2 + wallThick / 2, ringH / 2, 0);
+    const right = sideM.clone();
+    right.position.set(lengthM / 2 - wallThick / 2, ringH / 2, 0);
+
+    // Concrete slab inside ringmur
+    const slab = createBoxMesh(
+      Math.max(0.1, lengthM - wallThick * 2),
+      0.1,
+      Math.max(0.1, widthM - wallThick * 2),
+      materials.concrete,
+      geometries,
+    );
+    slab.position.set(0, 0.12, 0);
+
+    fundamentGroup.add(front, back, left, right, slab);
+  }
+  registerPart(fundamentGroup, 'fundament', new THREE.Vector3(0, -0.25, 0));
+
+  // =========================================================================
+  // 2. GULVKONSTRUKSJON (Dragere, Bjelkelag, Stubbeloft, Isolasjon, Gulvspon/Bord)
+  // =========================================================================
+  const gulvJoistsGroup = new THREE.Group();
+  const bearerBottomM = geometry.bearerBottomY * MM;
+  const bearerH = geometry.bearerHeightMm * MM;
+  const joistBottomM = geometry.joistBottomY * MM;
+
+  if (config.foundationType === 'pilars') {
+    for (const zMm of geometry.bearerZPositionsMm) {
+      // Double 48x198 bearer
+      const b1 = createBoxMesh(lengthM, bearerH, 0.048, materials.impregnatedWood, geometries);
+      b1.position.set(0, bearerBottomM + bearerH / 2, zMm * MM - 0.024);
+      const b2 = createBoxMesh(lengthM, bearerH, 0.048, materials.impregnatedWood, geometries);
+      b2.position.set(0, bearerBottomM + bearerH / 2, zMm * MM + 0.024);
+      gulvJoistsGroup.add(b1, b2);
+    }
+  } else {
+    // Ringmur svill 48x148
+    const svillH = 0.048;
+    const svillW = 0.148;
+    const sF = createBoxMesh(lengthM, svillH, svillW, materials.impregnatedWood, geometries);
+    sF.position.set(0, bearerBottomM + svillH / 2, widthM / 2 - svillW / 2);
+    const sB = createBoxMesh(lengthM, svillH, svillW, materials.impregnatedWood, geometries);
+    sB.position.set(0, bearerBottomM + svillH / 2, -widthM / 2 + svillW / 2);
+    const sL = createBoxMesh(svillW, svillH, widthM - svillW * 2, materials.impregnatedWood, geometries);
+    sL.position.set(-lengthM / 2 + svillW / 2, bearerBottomM + svillH / 2, 0);
+    const sR = createBoxMesh(svillW, svillH, widthM - svillW * 2, materials.impregnatedWood, geometries);
+    sR.position.set(lengthM / 2 - svillW / 2, bearerBottomM + svillH / 2, 0);
+    gulvJoistsGroup.add(sF, sB, sL, sR);
+  }
+
+  // Kantbjelker (rim joists along length)
+  const rimF = createBoxMesh(lengthM, joistH, 0.048, materials.spruceWood, geometries);
+  rimF.position.set(0, joistBottomM + joistH / 2, widthM / 2 - 0.024);
+  const rimB = createBoxMesh(lengthM, joistH, 0.048, materials.spruceWood, geometries);
+  rimB.position.set(0, joistBottomM + joistH / 2, -widthM / 2 + 0.024);
+  gulvJoistsGroup.add(rimF, rimB);
+
+  // Gulvbjelker CC 600
+  const innerJoistLen = Math.max(0.2, widthM - 0.096);
+  for (const xMm of geometry.joistXPositionsMm) {
+    const joist = createBoxMesh(0.048, joistH, innerJoistLen, materials.spruceWood, geometries);
+    joist.position.set(xMm * MM, joistBottomM + joistH / 2, 0);
+    gulvJoistsGroup.add(joist);
+  }
+  registerPart(gulvJoistsGroup, 'gulv', new THREE.Vector3(0, 0.35, 0));
+
+  // Gulv decking / Stubbeloft / Isolasjon
+  const gulvDeckGroup = new THREE.Group();
+  if (config.floorType === 'insulated') {
+    // Stubbeloft under joists
+    const stubbeloft = createBoxMesh(
+      lengthM - 0.04,
+      0.012,
+      widthM - 0.04,
+      materials.vindsperre,
+      geometries,
+    );
+    stubbeloft.position.set(0, joistBottomM - 0.006, 0);
+    gulvDeckGroup.add(stubbeloft);
+
+    // Insulation layer between joists (subtle recessed block)
+    const wool = createBoxMesh(
+      lengthM - 0.12,
+      joistH * 0.72,
+      widthM - 0.12,
+      materials.insulation,
+      geometries,
+      false,
+      true,
+    );
+    wool.position.set(0, joistBottomM + joistH * 0.38, 0);
+    gulvDeckGroup.add(wool);
+
+    // 22mm Gulvsponplater (with visible sheet grid)
+    const sheetW = 0.6;
+    const cols = Math.ceil(lengthM / sheetW);
+    for (let i = 0; i < cols; i++) {
+      const sx = -lengthM / 2 + i * sheetW;
+      const w = Math.min(sheetW - 0.003, lengthM / 2 - sx);
+      if (w <= 0.01) continue;
+      const plate = createBoxMesh(w, deckT, widthM, materials.osbChipboard, geometries);
+      plate.position.set(sx + w / 2, floorTopY - deckT / 2, 0);
+      gulvDeckGroup.add(plate);
+    }
+  } else {
+    // 28x120 terrassebord / gulvbord
+    const boardPitch = 0.125;
+    const count = Math.floor(widthM / boardPitch);
+    for (let i = 0; i < count; i++) {
+      const bz = -widthM / 2 + 0.06 + i * boardPitch;
+      if (bz > widthM / 2 - 0.05) break;
+      const board = createBoxMesh(lengthM, deckT, 0.12, materials.impregnatedWood, geometries);
+      board.position.set(0, floorTopY - deckT / 2, bz);
+      gulvDeckGroup.add(board);
+    }
+  }
+  registerPart(gulvDeckGroup, 'gulv', new THREE.Vector3(0, 0.85, 0));
+
+  // =========================================================================
+  // 3. VEGGER (Reisverk, Vindsperre, Lekting & Kledning, Dør/Vindusdetaljer)
+  // =========================================================================
+  const sides: Array<{
+    side: WallSide;
+    outward: THREE.Vector3;
+    isGable: boolean;
+  }> = [
+    { side: 'south', outward: new THREE.Vector3(0, 0, 1), isGable: false },
+    { side: 'north', outward: new THREE.Vector3(0, 0, -1), isGable: false },
+    { side: 'east', outward: new THREE.Vector3(1, 0, 0), isGable: true },
+    { side: 'west', outward: new THREE.Vector3(-1, 0, 0), isGable: true },
+  ];
+
+  for (const { side, outward, isGable } of sides) {
+    const layout: WallFrameLayout = geometry.wallLayouts[side];
+    const wallLenM = layout.wallLengthMm * MM;
+    const innerOffsetFromCenterM = (isGable ? lengthM / 2 : widthM / 2) - studDepthM;
+
+    // 3a. Reisverk (Studs, bunnsvill, toppsvill, overligger, losholt, gable studs)
+    const frameGroup = new THREE.Group();
+    positionWallGroup(frameGroup, side, lengthM, widthM, floorTopY, innerOffsetFromCenterM);
+
+    // Note: East & West walls sit inside South & North walls by studDepthM at corners in plan,
+    // or span full widthM - 2*studDepthM. In wallLayouts, east/west wallLengthMm is full widthM;
+    // let's clip horizontal plates slightly if gable so corners don't overlap!
+    const trimEnd = isGable ? studDepthM : 0;
+
+    for (const h of layout.horizontalMembers) {
+      let xStart = h.xStartMm * MM;
+      let len = h.lengthMm * MM;
+      if (trimEnd > 0 && (h.role === 'bunnsvill' || h.role === 'toppsvill')) {
+        xStart += trimEnd;
+        len = Math.max(0.1, len - trimEnd * 2);
+      }
+      const mesh = createBoxMesh(len, h.heightMm * MM, studDepthM, materials.spruceWood, geometries);
+      mesh.position.set(xStart + len / 2, h.yStartMm * MM + (h.heightMm * MM) / 2, studDepthM / 2);
+      frameGroup.add(mesh);
+    }
+
+    for (const v of layout.verticalMembers) {
+      const vx = v.xMm * MM;
+      if (trimEnd > 0 && (vx < trimEnd || vx > wallLenM - trimEnd)) continue;
+      const vh = v.heightMm * MM;
+      const vw = v.widthMm * MM;
+      const mesh = createBoxMesh(vw, vh, studDepthM, materials.spruceWood, geometries);
+      mesh.position.set(vx, v.yStartMm * MM + vh / 2, studDepthM / 2);
+      frameGroup.add(mesh);
+    }
+
+    // Extra height for Pulttak south wall or Gable triangular studs
+    if (isGable && ridgeExtraM > 0.02) {
+      const numGableStuds = Math.max(2, Math.floor((wallLenM - 0.4) / 0.6));
+      for (let i = 1; i < numGableStuds; i++) {
+        const t = i / numGableStuds;
+        const gx = t * wallLenM;
+        let topExtra = 0;
+        if (config.roofType === 'saltak') {
+          topExtra = ridgeExtraM * (1 - Math.abs(t - 0.5) * 2);
+        } else {
+          // East: left (t=0) is South (high), right (t=1) is North (low)
+          // West: left (t=0) is North (low), right (t=1) is South (high)
+          topExtra = side === 'east' ? ridgeExtraM * (1 - t) : ridgeExtraM * t;
+        }
+        if (topExtra > 0.08) {
+          const gStud = createBoxMesh(0.048, topExtra, studDepthM, materials.spruceWood, geometries);
+          gStud.position.set(gx, wallH + topExtra / 2, studDepthM / 2);
+          frameGroup.add(gStud);
+        }
+      }
+    } else if (!isGable && config.roofType === 'pulttak' && side === 'south' && ridgeExtraM > 0.02) {
+      // High wall studs extension for pulttak south wall
+      const pultExtension = createBoxMesh(wallLenM, 0.048, studDepthM, materials.spruceWood, geometries);
+      pultExtension.position.set(wallLenM / 2, wallH + ridgeExtraM - 0.024, studDepthM / 2);
+      frameGroup.add(pultExtension);
+      for (const v of layout.verticalMembers) {
+        if (v.role === 'stud' || v.role === 'king' || v.role === 'corner') {
+          const ext = createBoxMesh(0.048, ridgeExtraM - 0.048, studDepthM, materials.spruceWood, geometries);
+          ext.position.set(v.xMm * MM, wallH + (ridgeExtraM - 0.048) / 2, studDepthM / 2);
+          frameGroup.add(ext);
+        }
+      }
+    }
+
+    registerPart(
+      frameGroup,
+      'reisverk',
+      new THREE.Vector3(outward.x * 0.15, 1.25, outward.z * 0.15),
+    );
+
+    // 3b. Vindsperre på yttervegg (12 mm)
+    const vindsperreGroup = new THREE.Group();
+    const outerFrameOffsetM = isGable ? lengthM / 2 : widthM / 2;
+    positionWallGroup(vindsperreGroup, side, lengthM, widthM, floorTopY, outerFrameOffsetM);
+    const vpMesh = createWallSheetWithHoles(
+      wallLenM,
+      wallH,
+      0.012,
+      layout.openings,
+      ridgeExtraM,
+      config.roofType,
+      isGable,
+      side,
+      materials.vindsperre,
+      geometries,
+    );
+    vindsperreGroup.add(vpMesh);
+    registerPart(
+      vindsperreGroup,
+      'vindsperre',
+      new THREE.Vector3(outward.x * 0.48, 1.25, outward.z * 0.48),
+    );
+
+    // 3c. Lekting og ytterkledning
+    const kledningGroup = new THREE.Group();
+    positionWallGroup(kledningGroup, side, lengthM, widthM, floorTopY, outerFrameOffsetM + 0.012);
+
+    const battenThick = 0.023;
+    const battenWidth = 0.048;
+    const holesX: Array<[number, number]> = layout.openings.map((o) => [
+      o.offsetMm * MM,
+      (o.offsetMm + o.widthMm) * MM,
+    ]);
+
+    if (config.claddingType === 'horizontal') {
+      // Vertical battens at CC 600
+      const battenXs = [0.024];
+      for (let bx = 0.6; bx < wallLenM - 0.08; bx += 0.6) battenXs.push(bx);
+      battenXs.push(wallLenM - 0.024);
+
+      for (const bx of battenXs) {
+        const overlapping = layout.openings.filter(
+          (o) => bx > o.offsetMm * MM - 0.02 && bx < (o.offsetMm + o.widthMm) * MM + 0.02,
+        );
+        const yHoles: Array<[number, number]> = overlapping.map((o) => [
+          o.sillHeightMm * MM,
+          (o.sillHeightMm + o.heightMm) * MM,
+        ]);
+        const segs = subtractIntervals(0, wallH, yHoles);
+        for (const [y0, y1] of segs) {
+          const bMesh = createBoxMesh(battenWidth, y1 - y0, battenThick, materials.spruceWood, geometries);
+          bMesh.position.set(bx, (y0 + y1) / 2, battenThick / 2);
+          kledningGroup.add(bMesh);
+        }
+      }
+
+      // Horizontal cladding boards (19x148, 130 mm visible pitch)
+      const boardPitch = 0.132;
+      const boardH = 0.145;
+      const maxWallH =
+        wallH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
+      const rows = Math.ceil(maxWallH / boardPitch);
+
+      for (let r = 0; r < rows; r++) {
+        const y0 = r * boardPitch;
+        const y1 = Math.min(maxWallH, y0 + boardH);
+        const actualH = y1 - y0;
+        if (actualH < 0.02) continue;
+
+        let xMin = 0;
+        let xMax = wallLenM;
+
+        // Clip to gable triangle / pulttak slope above wallH
+        if (isGable && y0 >= wallH && ridgeExtraM > 0.01) {
+          const frac = Math.min(1, (y0 + actualH * 0.5 - wallH) / ridgeExtraM);
+          if (config.roofType === 'saltak') {
+            const inset = (wallLenM / 2) * frac;
+            xMin = inset;
+            xMax = wallLenM - inset;
+          } else {
+            if (side === 'east') {
+              xMax = wallLenM * (1 - frac);
+            } else {
+              xMin = wallLenM * frac;
+            }
+          }
+        }
+        if (xMax - xMin < 0.04) continue;
+
+        // Subtract openings intersecting this row
+        const rowHoles: Array<[number, number]> = layout.openings
+          .filter((o) => y1 > o.sillHeightMm * MM && y0 < (o.sillHeightMm + o.heightMm) * MM)
+          .map((o) => [o.offsetMm * MM, (o.offsetMm + o.widthMm) * MM]);
+
+        const segs = subtractIntervals(xMin, xMax, rowHoles);
+        for (const [sx0, sx1] of segs) {
+          const board = createBoxMesh(sx1 - sx0, actualH, 0.019, materials.cladding, geometries);
+          board.position.set((sx0 + sx1) / 2, y0 + actualH / 2, battenThick + 0.01);
+          kledningGroup.add(board);
+        }
+      }
+    } else {
+      // Stående tømmermannskledning: horizontal spikerslag + vertical under/over boards
+      const lathYs = [0.1, 0.7, 1.3, 1.9, wallH - 0.1];
+      for (const ly of lathYs) {
+        if (ly > wallH) continue;
+        const rowHoles: Array<[number, number]> = layout.openings
+          .filter((o) => ly + 0.024 > o.sillHeightMm * MM && ly - 0.024 < (o.sillHeightMm + o.heightMm) * MM)
+          .map((o) => [o.offsetMm * MM, (o.offsetMm + o.widthMm) * MM]);
+        const segs = subtractIntervals(0, wallLenM, rowHoles);
+        for (const [sx0, sx1] of segs) {
+          const lath = createBoxMesh(sx1 - sx0, 0.048, battenThick, materials.spruceWood, geometries);
+          lath.position.set((sx0 + sx1) / 2, ly, battenThick / 2);
+          kledningGroup.add(lath);
+        }
+      }
+
+      // Vertical boards (underbord 148mm + overligger 98mm every 190mm pitch)
+      const pitch = 0.19;
+      const cols = Math.ceil(wallLenM / pitch);
+      for (let c = 0; c < cols; c++) {
+        const cx = c * pitch + pitch / 2;
+        if (cx > wallLenM - 0.02) continue;
+
+        let topY = wallH;
+        if (isGable && ridgeExtraM > 0.01) {
+          const t = cx / wallLenM;
+          if (config.roofType === 'saltak') {
+            topY = wallH + ridgeExtraM * (1 - Math.abs(t - 0.5) * 2);
+          } else {
+            topY = wallH + (side === 'east' ? ridgeExtraM * (1 - t) : ridgeExtraM * t);
+          }
+        } else if (!isGable && config.roofType === 'pulttak' && side === 'south') {
+          topY = wallH + ridgeExtraM;
+        }
+
+        const overlapping = layout.openings.filter(
+          (o) => cx > o.offsetMm * MM - 0.02 && cx < (o.offsetMm + o.widthMm) * MM + 0.02,
+        );
+        const yHoles: Array<[number, number]> = overlapping.map((o) => [
+          o.sillHeightMm * MM,
+          (o.sillHeightMm + o.heightMm) * MM,
+        ]);
+        const segs = subtractIntervals(0, topY, yHoles);
+
+        for (const [y0, y1] of segs) {
+          const h = y1 - y0;
+          const underW = Math.min(0.145, wallLenM - (cx - 0.07));
+          if (underW > 0.03) {
+            const under = createBoxMesh(underW, h, 0.019, materials.cladding, geometries);
+            under.position.set(cx, (y0 + y1) / 2, battenThick + 0.01);
+            kledningGroup.add(under);
+          }
+          // Overligger centered over gap
+          if (c < cols - 1) {
+            const ox = cx + pitch / 2;
+            if (ox < wallLenM - 0.04) {
+              const overOverlap = layout.openings.some(
+                (o) =>
+                  ox > o.offsetMm * MM - 0.01 &&
+                  ox < (o.offsetMm + o.widthMm) * MM + 0.01 &&
+                  y1 > o.sillHeightMm * MM &&
+                  y0 < (o.sillHeightMm + o.heightMm) * MM,
+              );
+              if (!overOverlap) {
+                const over = createBoxMesh(0.095, h, 0.019, materials.cladding, geometries);
+                over.position.set(ox, (y0 + y1) / 2, battenThick + 0.029);
+                kledningGroup.add(over);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Corner trim boards (hjørnekasser) on South & North ends
+    if (!isGable) {
+      const cornerH =
+        wallH + (config.roofType === 'pulttak' && side === 'south' ? ridgeExtraM : 0);
+      const c1 = createBoxMesh(0.095, cornerH, 0.022, materials.trimWhite, geometries);
+      c1.position.set(0.015, cornerH / 2, battenThick + 0.042);
+      const c2 = createBoxMesh(0.095, cornerH, 0.022, materials.trimWhite, geometries);
+      c2.position.set(wallLenM - 0.015, cornerH / 2, battenThick + 0.042);
+      kledningGroup.add(c1, c2);
+    }
+    void holesX;
+
+    registerPart(
+      kledningGroup,
+      'kledning',
+      new THREE.Vector3(outward.x * 0.92, 1.25, outward.z * 0.92),
+    );
+
+    // 3d. Detaljer: Windows & Doors (frames, trim, glass, door leaves)
+    if (layout.openings.length > 0) {
+      const openingGroup = new THREE.Group();
+      positionWallGroup(
+        openingGroup,
+        side,
+        lengthM,
+        widthM,
+        floorTopY,
+        outerFrameOffsetM - 0.02,
+      );
+
+      for (const op of layout.openings) {
+        const ox = op.offsetMm * MM;
+        const oy = op.sillHeightMm * MM;
+        const ow = op.widthMm * MM;
+        const oh = op.heightMm * MM;
+        const frameDepth = studDepthM * 0.55 + 0.06;
+        const zCenter = frameDepth / 2;
+
+        // Outer casing (omramming)
+        const trimW = 0.075;
+        const trimT = 0.022;
+        const trimZ = 0.02 + 0.012 + battenThick + 0.048;
+
+        const leftTrim = createBoxMesh(trimW, oh + trimW, trimT, materials.trimWhite, geometries);
+        leftTrim.position.set(ox - trimW / 2 + 0.015, oy + oh / 2 + trimW / 4, trimZ);
+        const rightTrim = createBoxMesh(trimW, oh + trimW, trimT, materials.trimWhite, geometries);
+        rightTrim.position.set(ox + ow + trimW / 2 - 0.015, oy + oh / 2 + trimW / 4, trimZ);
+        const topTrim = createBoxMesh(ow + trimW * 1.6, trimW, trimT, materials.trimWhite, geometries);
+        topTrim.position.set(ox + ow / 2, oy + oh + trimW / 2 - 0.01, trimZ);
+        openingGroup.add(leftTrim, rightTrim, topTrim);
+
+        // Inner window/door jambs
+        const jambT = 0.055;
+        const jL = createBoxMesh(jambT, oh, frameDepth, materials.windowFrame, geometries);
+        jL.position.set(ox + jambT / 2, oy + oh / 2, zCenter);
+        const jR = createBoxMesh(jambT, oh, frameDepth, materials.windowFrame, geometries);
+        jR.position.set(ox + ow - jambT / 2, oy + oh / 2, zCenter);
+        const jT = createBoxMesh(ow, jambT, frameDepth, materials.windowFrame, geometries);
+        jT.position.set(ox + ow / 2, oy + oh - jambT / 2, zCenter);
+        const jB = createBoxMesh(ow, jambT, frameDepth, materials.windowFrame, geometries);
+        jB.position.set(ox + ow / 2, oy + jambT / 2, zCenter);
+        openingGroup.add(jL, jR, jT, jB);
+
+        if (op.type === 'window') {
+          const sillTrim = createBoxMesh(ow + trimW * 1.4, 0.032, 0.06, materials.trimWhite, geometries);
+          sillTrim.position.set(ox + ow / 2, oy - 0.01, trimZ + 0.015);
+          openingGroup.add(sillTrim);
+
+          const glass = createBoxMesh(
+            Math.max(0.1, ow - jambT * 2),
+            Math.max(0.1, oh - jambT * 2),
+            0.018,
+            materials.windowGlass,
+            geometries,
+            false,
+            false,
+          );
+          glass.position.set(ox + ow / 2, oy + oh / 2, zCenter);
+          openingGroup.add(glass);
+
+          // Mullion if wide window
+          if (ow >= 1.2) {
+            const mullion = createBoxMesh(0.045, oh - jambT * 2, 0.045, materials.windowFrame, geometries);
+            mullion.position.set(ox + ow / 2, oy + oh / 2, zCenter);
+            openingGroup.add(mullion);
+          }
+        } else {
+          // Door leaf + vision glass + handle
+          const leafW = Math.max(0.2, ow - jambT * 2);
+          const leafH = Math.max(0.5, oh - jambT * 1.5);
+          const leaf = createBoxMesh(leafW, leafH, 0.048, materials.doorLeaf, geometries);
+          leaf.position.set(ox + ow / 2, oy + jambT / 2 + leafH / 2, zCenter);
+          openingGroup.add(leaf);
+
+          // Door window pane
+          const paneW = Math.min(0.32, leafW * 0.42);
+          const paneH = leafH * 0.35;
+          const pane = createBoxMesh(paneW, paneH, 0.056, materials.windowGlass, geometries, false, false);
+          pane.position.set(ox + ow / 2, oy + leafH * 0.68, zCenter);
+          openingGroup.add(pane);
+
+          // Stainless handle
+          const handle = createBoxMesh(0.11, 0.022, 0.06, materials.steel, geometries);
+          handle.position.set(ox + ow - jambT - 0.1, oy + 1.0, zCenter + 0.035);
+          openingGroup.add(handle);
+        }
+      }
+
+      registerPart(
+        openingGroup,
+        'detaljer',
+        new THREE.Vector3(outward.x * 0.72, 1.25, outward.z * 0.72),
+      );
+    }
+  }
+
+  // =========================================================================
+  // 4. TAKKONSTRUKSJON (Taksperrer, Undertak, Sløyfer & Lekter, Tekking & Detaljer)
+  // =========================================================================
+  const roofFrameGroup = new THREE.Group();
+  const roofUnderGroup = new THREE.Group();
+  const roofBattensGroup = new THREE.Group();
+  const roofFinishGroup = new THREE.Group();
+
+  const slopeAngle = geometry.roofSlopeAngleRad;
+  const cosA = Math.cos(slopeAngle);
+  const sinA = Math.sin(slopeAngle);
+  const tanA = Math.tan(slopeAngle);
+  const totalRoofLenM = lengthM + gableOverhangM * 2;
+  const rafterLenM = geometry.rafterLengthMm * MM;
+
+  const activeRoofMat =
+    config.roofingMaterial === 'takstein'
+      ? materials.roofTiles
+      : config.roofingMaterial === 'shingel'
+        ? materials.roofShingles
+        : materials.roofMetal;
+
+  /**
+   * Extrude a 2D (zWorld, yWorld) polygon along X centered at xPos (thicknessX wide)
+   * With rotation.y = -PI/2, shape X -> +Z_world, shape Y -> +Y_world, extrude depth -> -X_world
+   */
+  const createZYExtrudedMesh = (
+    pts: Array<[number, number]>,
+    thicknessX: number,
+    xPos: number,
+    material: THREE.Material,
+  ): THREE.Mesh => {
+    const shape = new THREE.Shape();
+    shape.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+      shape.lineTo(pts[i][0], pts[i][1]);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: thicknessX,
+      bevelEnabled: false,
+    });
+    geo.translate(0, 0, -thicknessX / 2);
+    geometries.push(geo);
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.rotation.y = -Math.PI / 2;
+    mesh.position.set(xPos, 0, 0);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+
+  const rafterXs = [
+    -lengthM / 2 - gableOverhangM + 0.024,
+    ...geometry.rafterXPositionsMm.map((x) => x * MM),
+    lengthM / 2 + gableOverhangM - 0.024,
+  ];
+
+  const underT = 0.018;
+  const pappT = 0.004;
+  const sloyfeH = 0.023;
+  const lektH = 0.03;
+  const roofCoverThick =
+    config.roofingMaterial === 'takstein' ? 0.038 : config.roofingMaterial === 'metallplater' ? 0.025 : 0.012;
+
+  // Vertical thicknesses for clean plumb-cut seams
+  const vRafter = rafterH / cosA;
+  const vUnder = underT / cosA;
+  const vPapp = pappT / cosA;
+  const vSloyfe = sloyfeH / cosA;
+  const vLektClear = lektH / cosA;
+  const vCover = roofCoverThick / cosA;
+
+  if (config.roofType === 'saltak') {
+    const pivotY = wallTopY + ridgeExtraM;
+    const zEave = widthM / 2 + eaveOverhangM;
+    const ridgeHalfW = 0.024;
+
+    const yBot = (zAbs: number) => pivotY - zAbs * tanA;
+
+    // 1. Mønedrager (ridge beam 48x198 with peaked top bevel flush with rafter top)
+    const ridgeTopPeak = pivotY + vRafter;
+    const ridgeTopEdge = ridgeTopPeak - ridgeHalfW * tanA;
+    const ridgeBottom = ridgeTopEdge - 0.198;
+    const ridgeBeam = createZYExtrudedMesh(
+      [
+        [-ridgeHalfW, ridgeBottom],
+        [ridgeHalfW, ridgeBottom],
+        [ridgeHalfW, ridgeTopEdge],
+        [0, ridgeTopPeak],
+        [-ridgeHalfW, ridgeTopEdge],
+      ],
+      totalRoofLenM,
+      0,
+      materials.spruceWood,
+    );
+    roofFrameGroup.add(ridgeBeam);
+
+    // 2. Hanebjelker (collar ties on interior rafters)
+    for (const rx of geometry.rafterXPositionsMm.map((x) => x * MM)) {
+      const tie = createBoxMesh(0.036, 0.12, widthM * 0.46, materials.spruceWood, geometries);
+      tie.position.set(rx, wallTopY + ridgeExtraM * 0.45, 0);
+      roofFrameGroup.add(tie);
+    }
+
+    // 3. Both Saltak Slopes (+1 = South, -1 = North)
+    for (const dir of [1, -1] as const) {
+      const zIn = dir * ridgeHalfW;
+      const zOut = dir * zEave;
+
+      // Taksperrer (plumb-cut at ridge beam face & at eave)
+      const rafterPts: Array<[number, number]> = [
+        [zIn, yBot(ridgeHalfW)],
+        [zOut, yBot(zEave)],
+        [zOut, yBot(zEave) + vRafter],
+        [zIn, yBot(ridgeHalfW) + vRafter],
+      ];
+      for (const rx of rafterXs) {
+        roofFrameGroup.add(createZYExtrudedMesh(rafterPts, 0.048, rx, materials.spruceWood));
+      }
+
+      // Undertak (18 mm rupanel, seamless from z = 0)
+      const underBase0 = yBot(0) + vRafter;
+      const underBaseE = yBot(zEave) + vRafter;
+      roofUnderGroup.add(
+        createZYExtrudedMesh(
+          [
+            [0, underBase0],
+            [zOut, underBaseE],
+            [zOut, underBaseE + vUnder],
+            [0, underBase0 + vUnder],
+          ],
+          totalRoofLenM,
+          0,
+          materials.spruceWood,
+        ),
+      );
+
+      // Underlagspapp
+      const pappBase0 = underBase0 + vUnder;
+      const pappBaseE = underBaseE + vUnder;
+      roofUnderGroup.add(
+        createZYExtrudedMesh(
+          [
+            [0, pappBase0],
+            [zOut, pappBaseE],
+            [zOut, pappBaseE + vPapp],
+            [0, pappBase0 + vPapp],
+          ],
+          totalRoofLenM,
+          0,
+          materials.vindsperre,
+        ),
+      );
+
+      // Sløyfer (23x48 along each rafter, seamless from z = 0)
+      const sloyfeBase0 = pappBase0 + vPapp;
+      const sloyfeBaseE = pappBaseE + vPapp;
+      const sloyfePts: Array<[number, number]> = [
+        [0, sloyfeBase0],
+        [zOut, sloyfeBaseE],
+        [zOut, sloyfeBaseE + vSloyfe],
+        [0, sloyfeBase0 + vSloyfe],
+      ];
+      for (const rx of rafterXs) {
+        roofBattensGroup.add(createZYExtrudedMesh(sloyfePts, 0.048, rx, materials.spruceWood));
+      }
+
+      // Taklekter (30x48 horizontal at CC 320 mm, starting 75 mm down from ridge)
+      const lektStartV = rafterH + underT + pappT + sloyfeH;
+      const slopeRotX = dir === 1 ? slopeAngle : -slopeAngle;
+      const lathCount = Math.max(3, Math.ceil((rafterLenM - 0.1) / 0.32));
+      for (let i = 0; i < lathCount; i++) {
+        const u = 0.075 + (i / Math.max(1, lathCount - 1)) * (rafterLenM - 0.14);
+        const vCenter = lektStartV + lektH / 2;
+        const zLocal = dir * u * cosA + dir * vCenter * sinA;
+        const yLocal = -u * sinA + vCenter * cosA;
+        const lekt = createBoxMesh(totalRoofLenM, lektH, 0.048, materials.spruceWood, geometries);
+        lekt.position.set(0, pivotY + yLocal, zLocal);
+        lekt.rotation.x = slopeRotX;
+        roofBattensGroup.add(lekt);
+      }
+
+      // Taktekking (seamless from z = 0 to eave + 30 mm drip edge)
+      const zCoverOut = dir * (zEave + 0.03);
+      const coverBase0 = sloyfeBase0 + vSloyfe + vLektClear;
+      const coverBaseE = yBot(zEave + 0.03) + vRafter + vUnder + vPapp + vSloyfe + vLektClear;
+      roofFinishGroup.add(
+        createZYExtrudedMesh(
+          [
+            [0, coverBase0],
+            [zCoverOut, coverBaseE],
+            [zCoverOut, coverBaseE + vCover],
+            [0, coverBase0 + vCover],
+          ],
+          totalRoofLenM + 0.02,
+          0,
+          activeRoofMat,
+        ),
+      );
+
+      // Israft / Takfotbord (22x148 vertical fascia flush against rafter plumb cut)
+      const israft = createBoxMesh(totalRoofLenM + 0.04, 0.165, 0.022, materials.trimWhite, geometries);
+      israft.position.set(0, yBot(zEave) + vRafter * 0.55, dir * (zEave + 0.011));
+      roofFinishGroup.add(israft);
+
+      // Takrenne (gutter along eave)
+      const gutter = createBoxMesh(totalRoofLenM + 0.06, 0.055, 0.075, materials.roofMetal, geometries);
+      gutter.position.set(0, yBot(zEave) + vRafter * 0.42, dir * (zEave + 0.058));
+      roofFinishGroup.add(gutter);
+
+      // Dobbelt sett vindskier + vannbord på begge gavler
+      const zVindOut = dir * (zEave + 0.035);
+      for (const sideSign of [-1, 1] as const) {
+        const gx = sideSign * (totalRoofLenM / 2);
+        // Inner vindski
+        roofFinishGroup.add(
+          createZYExtrudedMesh(
+            [
+              [0, coverBase0 - 0.14],
+              [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear - 0.14],
+              [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + 0.015],
+              [0, coverBase0 + 0.015],
+            ],
+            0.022,
+            gx + sideSign * 0.011,
+            materials.trimWhite,
+          ),
+        );
+        // Outer vindski (stepped 18 mm higher)
+        roofFinishGroup.add(
+          createZYExtrudedMesh(
+            [
+              [0, coverBase0 - 0.115],
+              [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear - 0.115],
+              [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + 0.035],
+              [0, coverBase0 + 0.035],
+            ],
+            0.022,
+            gx + sideSign * 0.033,
+            materials.trimWhite,
+          ),
+        );
+        // Vannbord cap on top
+        roofFinishGroup.add(
+          createZYExtrudedMesh(
+            [
+              [0, coverBase0 + vCover - 0.005],
+              [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + vCover - 0.005],
+              [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + vCover + 0.019],
+              [0, coverBase0 + vCover + 0.019],
+            ],
+            0.098,
+            gx + sideSign * 0.012,
+            materials.trimWhite,
+          ),
+        );
+      }
+    }
+
+    // Mønepanne / Mønebeslag (V-shaped chevron hugging exact roof slope, ending cleanly inside vannbord)
+    const ridgeCapY = yBot(0) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + vCover;
+    const capHalfW = 0.115;
+    const capThick = 0.024;
+    const capEdgeY = ridgeCapY - capHalfW * tanA;
+    const ridgeCap = createZYExtrudedMesh(
+      [
+        [-capHalfW, capEdgeY - 0.002],
+        [0, ridgeCapY - 0.002],
+        [capHalfW, capEdgeY - 0.002],
+        [capHalfW, capEdgeY + capThick],
+        [0, ridgeCapY + capThick + 0.008],
+        [-capHalfW, capEdgeY + capThick],
+      ],
+      totalRoofLenM - 0.072,
+      0,
+      materials.roofMetal,
+    );
+    roofFinishGroup.add(ridgeCap);
+  } else {
+    // Pulttak: high side at South (+Z = widthM/2), low side at North (-Z = -widthM/2)
+    const zHigh = widthM / 2 + eaveOverhangM;
+    const zLow = -(widthM / 2 + eaveOverhangM);
+    const yBotPult = (z: number) => wallTopY + (z + widthM / 2) * tanA;
+
+    // Rafters spanning zLow to zHigh with vertical plumb cuts
+    const pultRafterPts: Array<[number, number]> = [
+      [zLow, yBotPult(zLow)],
+      [zHigh, yBotPult(zHigh)],
+      [zHigh, yBotPult(zHigh) + vRafter],
+      [zLow, yBotPult(zLow) + vRafter],
+    ];
+    for (const rx of rafterXs) {
+      roofFrameGroup.add(createZYExtrudedMesh(pultRafterPts, 0.048, rx, materials.spruceWood));
+    }
+
+    // Undertak + Papp
+    roofUnderGroup.add(
+      createZYExtrudedMesh(
+        [
+          [zLow, yBotPult(zLow) + vRafter],
+          [zHigh, yBotPult(zHigh) + vRafter],
+          [zHigh, yBotPult(zHigh) + vRafter + vUnder],
+          [zLow, yBotPult(zLow) + vRafter + vUnder],
+        ],
+        totalRoofLenM,
+        0,
+        materials.spruceWood,
+      ),
+    );
+    roofUnderGroup.add(
+      createZYExtrudedMesh(
+        [
+          [zLow, yBotPult(zLow) + vRafter + vUnder],
+          [zHigh, yBotPult(zHigh) + vRafter + vUnder],
+          [zHigh, yBotPult(zHigh) + vRafter + vUnder + vPapp],
+          [zLow, yBotPult(zLow) + vRafter + vUnder + vPapp],
+        ],
+        totalRoofLenM,
+        0,
+        materials.vindsperre,
+      ),
+    );
+
+    // Sløyfer
+    const sloyfeBase = vRafter + vUnder + vPapp;
+    const pultSloyfePts: Array<[number, number]> = [
+      [zLow, yBotPult(zLow) + sloyfeBase],
+      [zHigh, yBotPult(zHigh) + sloyfeBase],
+      [zHigh, yBotPult(zHigh) + sloyfeBase + vSloyfe],
+      [zLow, yBotPult(zLow) + sloyfeBase + vSloyfe],
+    ];
+    for (const rx of rafterXs) {
+      roofBattensGroup.add(createZYExtrudedMesh(pultSloyfePts, 0.048, rx, materials.spruceWood));
+    }
+
+    // Taklekter
+    const lektStartV = rafterH + underT + pappT + sloyfeH;
+    const lathCount = Math.max(3, Math.ceil((rafterLenM - 0.1) / 0.32));
+    const highPivotY = yBotPult(zHigh);
+    for (let i = 0; i < lathCount; i++) {
+      const u = 0.075 + (i / Math.max(1, lathCount - 1)) * (rafterLenM - 0.14);
+      const vCenter = lektStartV + lektH / 2;
+      const zLocal = -u * cosA - vCenter * sinA;
+      const yLocal = -u * sinA + vCenter * cosA;
+      const lekt = createBoxMesh(totalRoofLenM, lektH, 0.048, materials.spruceWood, geometries);
+      lekt.position.set(0, highPivotY + yLocal, zHigh + zLocal);
+      lekt.rotation.x = -slopeAngle;
+      roofBattensGroup.add(lekt);
+    }
+
+    // Taktekking
+    const coverBase = sloyfeBase + vSloyfe + vLektClear;
+    roofFinishGroup.add(
+      createZYExtrudedMesh(
+        [
+          [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase],
+          [zHigh + 0.02, yBotPult(zHigh + 0.02) + coverBase],
+          [zHigh + 0.02, yBotPult(zHigh + 0.02) + coverBase + vCover],
+          [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase + vCover],
+        ],
+        totalRoofLenM + 0.02,
+        0,
+        activeRoofMat,
+      ),
+    );
+
+    // High & Low Israft / fascia + Gutter at Low (North)
+    const lowIsraft = createBoxMesh(totalRoofLenM + 0.04, 0.165, 0.022, materials.trimWhite, geometries);
+    lowIsraft.position.set(0, yBotPult(zLow) + vRafter * 0.55, zLow - 0.011);
+    const highIsraft = createBoxMesh(totalRoofLenM + 0.04, 0.19, 0.024, materials.trimWhite, geometries);
+    highIsraft.position.set(0, yBotPult(zHigh) + vRafter * 0.55, zHigh + 0.012);
+    const gutter = createBoxMesh(totalRoofLenM + 0.06, 0.055, 0.075, materials.roofMetal, geometries);
+    gutter.position.set(0, yBotPult(zLow) + vRafter * 0.42, zLow - 0.058);
+    roofFinishGroup.add(lowIsraft, highIsraft, gutter);
+
+    // Vindskier & vannbord on both gables
+    for (const sideSign of [-1, 1] as const) {
+      const gx = sideSign * (totalRoofLenM / 2);
+      roofFinishGroup.add(
+        createZYExtrudedMesh(
+          [
+            [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase - 0.14],
+            [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase - 0.14],
+            [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase + 0.02],
+            [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase + 0.02],
+          ],
+          0.022,
+          gx + sideSign * 0.011,
+          materials.trimWhite,
+        ),
+      );
+      roofFinishGroup.add(
+        createZYExtrudedMesh(
+          [
+            [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase - 0.115],
+            [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase - 0.115],
+            [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase + 0.038],
+            [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase + 0.038],
+          ],
+          0.022,
+          gx + sideSign * 0.033,
+          materials.trimWhite,
+        ),
+      );
+      roofFinishGroup.add(
+        createZYExtrudedMesh(
+          [
+            [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase + vCover - 0.005],
+            [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase + vCover - 0.005],
+            [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase + vCover + 0.019],
+            [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase + vCover + 0.019],
+          ],
+          0.098,
+          gx + sideSign * 0.012,
+          materials.trimWhite,
+        ),
+      );
+    }
+  }
+
+  registerPart(roofFrameGroup, 'reisverk', new THREE.Vector3(0, 1.95, 0));
+  registerPart(roofUnderGroup, 'vindsperre', new THREE.Vector3(0, 2.45, 0));
+  registerPart(roofBattensGroup, 'kledning', new THREE.Vector3(0, 2.9, 0));
+  registerPart(roofFinishGroup, 'detaljer', new THREE.Vector3(0, 3.4, 0));
+
+  return {
+    root,
+    parts,
+    dispose: () => {
+      geometries.forEach((g) => g.dispose());
+    },
+  };
+}
