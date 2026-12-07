@@ -228,6 +228,11 @@ export function buildBuildingModel(
   const rafterH = geometry.rafterHeightMm * MM;
   const gableOverhangM = config.gableOverhangMm * MM;
   const eaveOverhangM = config.eaveOverhangMm * MM;
+  const slopeAngle = geometry.roofSlopeAngleRad;
+  const cosA = Math.cos(slopeAngle);
+  const sinA = Math.sin(slopeAngle);
+  const tanA = Math.tan(slopeAngle);
+  const vRafter = rafterH / cosA;
 
   const registerPart = (
     object: THREE.Object3D,
@@ -510,12 +515,15 @@ export function buildBuildingModel(
     );
 
     // 3b. Vindsperre på yttervegg (12 mm)
+    // On gable walls (east/west), exterior skins extend up past the outer rafter to the underside of undertak
+    const skinExtraM = isGable ? Math.max(0, vRafter - 0.004) : 0;
+
     const vindsperreGroup = new THREE.Group();
     const outerFrameOffsetM = isGable ? lengthM / 2 : widthM / 2;
     positionWallGroup(vindsperreGroup, side, lengthM, widthM, floorTopY, outerFrameOffsetM);
     const vpMesh = createWallSheetWithHoles(
       wallLenM,
-      wallH,
+      wallH + skinExtraM,
       0.012,
       layout.openings,
       ridgeExtraM,
@@ -547,7 +555,7 @@ export function buildBuildingModel(
         ? materials.claddingVertical
         : materials.claddingHorizontal;
 
-    const topYAt = (xPos: number): number => {
+    const baseTopYAt = (xPos: number): number => {
       if (isGable && ridgeExtraM > 0.01) {
         const t = Math.max(0, Math.min(1, xPos / wallLenM));
         if (config.roofType === 'saltak') {
@@ -561,6 +569,8 @@ export function buildBuildingModel(
       return wallH;
     };
 
+    const topYAt = (xPos: number): number => baseTopYAt(xPos) + skinExtraM;
+
     const getBoardPeak = (x0: number, x1: number, segTop: number) => {
       if (
         isGable &&
@@ -569,7 +579,7 @@ export function buildBuildingModel(
         x0 < wallLenM / 2 &&
         x1 > wallLenM / 2
       ) {
-        const peakY = Math.min(segTop, wallH + ridgeExtraM);
+        const peakY = Math.min(segTop, wallH + skinExtraM + ridgeExtraM);
         if (peakY > Math.max(topYAt(x0), topYAt(x1)) + 0.002) {
           return { x: wallLenM / 2, y: peakY };
         }
@@ -613,8 +623,9 @@ export function buildBuildingModel(
           ? boardW
           : Math.max(0.04, boardPitch - 0.011);
 
+      const wallTopBaseH = wallH + skinExtraM;
       const maxWallH =
-        wallH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
+        wallTopBaseH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
       const rows = Math.ceil(maxWallH / boardPitch);
 
       for (let r = 0; r < rows; r++) {
@@ -626,8 +637,8 @@ export function buildBuildingModel(
         let xMin = 0;
         let xMax = wallLenM;
 
-        if (isGable && y0 >= wallH && ridgeExtraM > 0.01) {
-          const frac = Math.min(1, (y0 + actualH * 0.5 - wallH) / ridgeExtraM);
+        if (isGable && y1 > wallTopBaseH && ridgeExtraM > 0.01) {
+          const frac = Math.min(1, Math.max(0, (y0 + actualH * 0.65 - wallTopBaseH) / ridgeExtraM));
           if (config.roofType === 'saltak') {
             const inset = (wallLenM / 2) * frac;
             xMin = inset;
@@ -665,16 +676,17 @@ export function buildBuildingModel(
       }
     } else {
       // Stående kledning: horizontal spikerslag (CC 600), inset safely from wall ends and gable slopes
+      const wallTopBaseH = wallH + skinExtraM;
       const maxH =
-        wallH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
+        wallTopBaseH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
       const lathYs: number[] = [];
       for (let ly = 0.14; ly < maxH - 0.08; ly += 0.6) lathYs.push(ly);
 
       for (const ly of lathYs) {
         let xMin = 0.03;
         let xMax = wallLenM - 0.03;
-        if (isGable && ly + 0.03 >= wallH && ridgeExtraM > 0.01) {
-          const frac = Math.min(1, (ly + 0.03 - wallH) / ridgeExtraM);
+        if (isGable && ly + 0.03 >= wallTopBaseH && ridgeExtraM > 0.01) {
+          const frac = Math.min(1, (ly + 0.03 - wallTopBaseH) / ridgeExtraM);
           if (config.roofType === 'saltak') {
             const inset = (wallLenM / 2) * frac + 0.04;
             xMin = Math.max(xMin, inset);
@@ -811,13 +823,13 @@ export function buildBuildingModel(
       }
     }
 
-    // Corner trim boards (hjørnekasser) sealing all 4 outer corners
+    // Corner trim boards (hjørnekasser) sealing all 4 outer corners cleanly under the eaves
     const cornerZ = battenThick + 0.052;
     const cornerW = 0.112;
     const cornerD = 0.022;
     const cornerOffset = 0.038;
-    const leftCornerH = topYAt(0.005);
-    const rightCornerH = topYAt(wallLenM - 0.005);
+    const leftCornerH = baseTopYAt(0.005);
+    const rightCornerH = baseTopYAt(wallLenM - 0.005);
 
     const c1 = createBoxMesh(cornerW, leftCornerH, cornerD, materials.trimWhite, geometries);
     c1.position.set(-cornerOffset, leftCornerH / 2, cornerZ);
@@ -937,10 +949,6 @@ export function buildBuildingModel(
   const roofBattensGroup = new THREE.Group();
   const roofFinishGroup = new THREE.Group();
 
-  const slopeAngle = geometry.roofSlopeAngleRad;
-  const cosA = Math.cos(slopeAngle);
-  const sinA = Math.sin(slopeAngle);
-  const tanA = Math.tan(slopeAngle);
   const totalRoofLenM = lengthM + gableOverhangM * 2;
   const rafterLenM = geometry.rafterLengthMm * MM;
 
@@ -1149,7 +1157,6 @@ export function buildBuildingModel(
   const vSoffit = soffitThick / cosA;
 
   // Vertical thicknesses for clean plumb-cut seams
-  const vRafter = rafterH / cosA;
   const vUnder = underT / cosA;
   const vPapp = pappT / cosA;
   const vSloyfe = sloyfeH / cosA;
@@ -1163,7 +1170,7 @@ export function buildBuildingModel(
 
     const yBot = (zAbs: number) => pivotY - zAbs * tanA;
 
-    // 1. Mønedrager (ridge beam 48x198 with peaked top bevel flush with rafter top)
+    // 1. Mønedrager (ridge beam 48x198 spanning between gable walls, flush with rafter top)
     const ridgeTopPeak = pivotY + vRafter;
     const ridgeTopEdge = ridgeTopPeak - ridgeHalfW * tanA;
     const ridgeBottom = ridgeTopEdge - 0.198;
@@ -1175,7 +1182,7 @@ export function buildBuildingModel(
         [0, ridgeTopPeak],
         [-ridgeHalfW, ridgeTopEdge],
       ],
-      totalRoofLenM,
+      lengthM,
       0,
       materials.spruceWood,
     );
@@ -1350,18 +1357,18 @@ export function buildBuildingModel(
             );
           }
 
-          // Vertical soffit step-closure along z = dir * zWallClad bridging eave soffit to gable soffit
+          // Vertical soffit step-closure bridging gable cladding edge to eave soffit
           const stepFiller = createBoxMesh(
             gableSoffitW,
             vRafter + vSoffit,
-            0.019,
+            0.028,
             soffitMat,
             geometries,
           );
           stepFiller.position.set(
             xCenter,
             yBot(zWallClad) + (vRafter - vSoffit) / 2,
-            dir * zWallClad,
+            dir * (widthM / 2 + 0.012),
           );
           roofFinishGroup.add(stepFiller);
 
@@ -1383,7 +1390,7 @@ export function buildBuildingModel(
       }
 
       // Takrenne (gutter along eave)
-      const gutter = createBoxMesh(totalRoofLenM + 0.06, 0.055, 0.075, materials.roofMetal, geometries);
+      const gutter = createBoxMesh(totalRoofLenM + 0.004, 0.055, 0.075, materials.roofMetal, geometries);
       gutter.position.set(0, yBot(zEave) + vRafter * 0.42, dir * (zEave + 0.058));
       roofFinishGroup.add(gutter);
 
@@ -1569,7 +1576,7 @@ export function buildBuildingModel(
     const highIsraft = createBoxMesh(totalRoofLenM, highTop - highBot, 0.024, materials.trimWhite, geometries);
     highIsraft.position.set(0, (highBot + highTop) / 2, zHigh + 0.012);
 
-    const gutter = createBoxMesh(totalRoofLenM + 0.06, 0.055, 0.075, materials.roofMetal, geometries);
+    const gutter = createBoxMesh(totalRoofLenM + 0.004, 0.055, 0.075, materials.roofMetal, geometries);
     gutter.position.set(0, yBotPult(zLow) + vRafter * 0.42, zLow - 0.058);
     roofFinishGroup.add(lowIsraft, highIsraft, gutter);
 
@@ -1627,8 +1634,9 @@ export function buildBuildingModel(
         }
 
         for (const zStep of [-zWallAbs, zWallAbs]) {
-          const filler = createBoxMesh(gableSoffitW, vRafter + vSoffit, 0.019, soffitMat, geometries);
-          filler.position.set(xCenter, yBotPult(zStep) + (vRafter - vSoffit) / 2, zStep);
+          const zDir = Math.sign(zStep);
+          const filler = createBoxMesh(gableSoffitW, vRafter + vSoffit, 0.028, soffitMat, geometries);
+          filler.position.set(xCenter, yBotPult(zStep) + (vRafter - vSoffit) / 2, zDir * (widthM / 2 + 0.012));
           roofFinishGroup.add(filler);
         }
 
