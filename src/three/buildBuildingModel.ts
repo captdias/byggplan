@@ -233,6 +233,7 @@ export function buildBuildingModel(
   const sinA = Math.sin(slopeAngle);
   const tanA = Math.tan(slopeAngle);
   const vRafter = rafterH / cosA;
+  const isEnclosedEaves = Boolean(config.eaveEnclosure && config.eaveEnclosure !== 'open');
 
   const registerPart = (
     object: THREE.Object3D,
@@ -515,15 +516,16 @@ export function buildBuildingModel(
     );
 
     // 3b. Vindsperre på yttervegg (12 mm)
-    // On gable walls (east/west), exterior skins extend up past the outer rafter to the underside of undertak
-    const skinExtraM = isGable ? Math.max(0, vRafter - 0.004) : 0;
+    // Gable vindsperre always covers the outer rafter up to undertak; gable cladding stops at soffit when eaves are enclosed
+    const vpExtraM = isGable ? Math.max(0, vRafter - 0.004) : 0;
+    const skinExtraM = isGable && !isEnclosedEaves ? Math.max(0, vRafter - 0.004) : 0;
 
     const vindsperreGroup = new THREE.Group();
     const outerFrameOffsetM = isGable ? lengthM / 2 : widthM / 2;
     positionWallGroup(vindsperreGroup, side, lengthM, widthM, floorTopY, outerFrameOffsetM);
     const vpMesh = createWallSheetWithHoles(
       wallLenM,
-      wallH + skinExtraM,
+      wallH + vpExtraM,
       0.012,
       layout.openings,
       ridgeExtraM,
@@ -1150,7 +1152,6 @@ export function buildBuildingModel(
   const lektH = 0.03;
   const roofCoverThick =
     config.roofingMaterial === 'takstein' ? 0.038 : config.roofingMaterial === 'metallplater' ? 0.025 : 0.012;
-  const isEnclosedEaves = config.eaveEnclosure && config.eaveEnclosure !== 'open';
   const soffitMat =
     config.eaveEnclosure === 'closed_cladding' ? materials.claddingHorizontal : materials.trimWhite;
   const soffitThick = 0.019;
@@ -1301,35 +1302,16 @@ export function buildBuildingModel(
         roofFinishGroup.add(coverMesh);
       }
 
-      // Eave box ends flush with the gable wall & corner trim; beyond that, only the roof deck overhangs
-      const xKasseEnd = Math.min(totalRoofLenM / 2, lengthM / 2 + 0.094);
-      const kasseWidthX = xKasseEnd * 2;
-      const overhangSpanX = Math.max(0, totalRoofLenM / 2 - xKasseEnd);
-
-      // Israft / Takfotbord (deep fascia along eave box + slim roof-deck fascia along gable overhang)
+      // Israft / Takfotbord (continuous along totalRoofLenM when enclosed; slim on open gable overhang)
       const israftBot = yBot(zEave) - (isEnclosedEaves ? vSoffit : 0.002);
-      const israftTop = Math.max(israftBot + 0.165, yBot(zEave) + vRafter + 0.004);
+      const israftTop = Math.max(israftBot + 0.165, yBot(zEave) + vRafter + vUnder + vPapp);
       const israftH = israftTop - israftBot;
-      const israft = createBoxMesh(kasseWidthX, israftH, 0.022, materials.trimWhite, geometries);
-      israft.position.set(0, (israftBot + israftTop) / 2, dir * (zEave + 0.011));
-      roofFinishGroup.add(israft);
 
-      if (overhangSpanX > 0.01) {
-        const ohBot = yBot(zEave) + vRafter - (isEnclosedEaves ? vSoffit : 0.022);
-        const ohH = Math.max(0.04, israftTop - ohBot);
-        for (const sideSign of [-1, 1] as const) {
-          const ohIsraft = createBoxMesh(overhangSpanX, ohH, 0.022, materials.trimWhite, geometries);
-          ohIsraft.position.set(
-            sideSign * (xKasseEnd + overhangSpanX / 2),
-            (ohBot + israftTop) / 2,
-            dir * (zEave + 0.011),
-          );
-          roofFinishGroup.add(ohIsraft);
-        }
-      }
-
-      // Optional eave & gable overhang soffit cladding (gesimskasse / underkledning)
       if (isEnclosedEaves) {
+        const israft = createBoxMesh(totalRoofLenM, israftH, 0.022, materials.trimWhite, geometries);
+        israft.position.set(0, (israftBot + israftTop) / 2, dir * (zEave + 0.011));
+        roofFinishGroup.add(israft);
+
         const zWallClad = widthM / 2 + 0.024;
         const zSpanEave = Math.max(0.04, zEave - zWallClad);
         const plankCount = Math.max(2, Math.round(zSpanEave / 0.098));
@@ -1346,68 +1328,71 @@ export function buildBuildingModel(
                 [dir * zb, yBot(zb)],
                 [dir * za, yBot(za)],
               ],
-              kasseWidthX,
+              totalRoofLenM,
               0,
               soffitMat,
             ),
           );
         }
 
-        // Gable overhang soffit boards + flush gable end-cap (kasse-ende) on the eave box
+        // Gable overhang soffit boards directly in the rafter underside plane (flush with eave soffit)
+        const gableSoffitStart = lengthM / 2 + 0.012;
+        const gableSoffitW = Math.max(0.02, totalRoofLenM / 2 - gableSoffitStart);
         for (const sideSign of [-1, 1] as const) {
-          const innerStart = lengthM / 2 + 0.024;
-          if (xKasseEnd > innerStart + 0.015) {
-            const innerW = xKasseEnd - innerStart;
+          const xCenter = sideSign * (gableSoffitStart + gableSoffitW / 2);
+          // Backing layer so 4 mm shadow grooves between soffit boards never leak sky
+          roofFinishGroup.add(
+            createZYExtrudedMesh(
+              [
+                [0, yBot(0) - 0.004],
+                [dir * zWallClad, yBot(zWallClad) - 0.004],
+                [dir * zWallClad, yBot(zWallClad)],
+                [0, yBot(0)],
+              ],
+              gableSoffitW,
+              xCenter,
+              materials.claddingGroove,
+            ),
+          );
+
+          const gPlankCount = Math.max(1, Math.round(gableSoffitW / 0.098));
+          const gPlankW = gableSoffitW / gPlankCount;
+          for (let gp = 0; gp < gPlankCount; gp++) {
+            const px = sideSign * (gableSoffitStart + (gp + 0.5) * gPlankW);
             roofFinishGroup.add(
               createZYExtrudedMesh(
                 [
-                  [0, yBot(0) + vRafter - vSoffit],
-                  [dir * (widthM / 2), yBot(widthM / 2) + vRafter - vSoffit],
-                  [dir * (widthM / 2), yBot(widthM / 2) + vRafter],
-                  [0, yBot(0) + vRafter],
+                  [0, yBot(0) - vSoffit],
+                  [dir * zWallClad, yBot(zWallClad) - vSoffit],
+                  [dir * zWallClad, yBot(zWallClad)],
+                  [0, yBot(0)],
                 ],
-                Math.max(0.02, innerW - 0.004),
-                sideSign * (innerStart + innerW / 2),
+                Math.max(0.02, gPlankW - 0.004),
+                px,
                 soffitMat,
               ),
             );
           }
+        }
+      } else {
+        const xWallEnd = Math.min(totalRoofLenM / 2, lengthM / 2 + 0.024);
+        const overhangSpanX = Math.max(0, totalRoofLenM / 2 - xWallEnd);
+        const israft = createBoxMesh(xWallEnd * 2, israftH, 0.022, materials.trimWhite, geometries);
+        israft.position.set(0, (israftBot + israftTop) / 2, dir * (zEave + 0.011));
+        roofFinishGroup.add(israft);
 
-          if (overhangSpanX > 0.01) {
-            const gPlankCount = Math.max(1, Math.round(overhangSpanX / 0.098));
-            const gPlankW = overhangSpanX / gPlankCount;
-            for (let gp = 0; gp < gPlankCount; gp++) {
-              const px = sideSign * (xKasseEnd + (gp + 0.5) * gPlankW);
-              roofFinishGroup.add(
-                createZYExtrudedMesh(
-                  [
-                    [0, yBot(0) + vRafter - vSoffit],
-                    [dir * zEave, yBot(zEave) + vRafter - vSoffit],
-                    [dir * zEave, yBot(zEave) + vRafter],
-                    [0, yBot(0) + vRafter],
-                  ],
-                  Math.max(0.02, gPlankW - 0.004),
-                  px,
-                  soffitMat,
-                ),
-              );
-            }
+        if (overhangSpanX > 0.01) {
+          const ohBot = yBot(zEave) + vRafter - 0.022;
+          const ohH = Math.max(0.04, israftTop - ohBot);
+          for (const sideSign of [-1, 1] as const) {
+            const ohIsraft = createBoxMesh(overhangSpanX, ohH, 0.022, materials.trimWhite, geometries);
+            ohIsraft.position.set(
+              sideSign * (xWallEnd + overhangSpanX / 2),
+              (ohBot + israftTop) / 2,
+              dir * (zEave + 0.011),
+            );
+            roofFinishGroup.add(ohIsraft);
           }
-
-          // Flush gable end-cap (kasse-ende) closing the eave box right at the gable wall / corner trim
-          roofFinishGroup.add(
-            createZYExtrudedMesh(
-              [
-                [dir * (widthM / 2), yBot(widthM / 2) - vSoffit],
-                [dir * zEave, yBot(zEave) - vSoffit],
-                [dir * zEave, yBot(zEave) + vRafter],
-                [dir * (widthM / 2), yBot(widthM / 2) + vRafter],
-              ],
-              0.02,
-              sideSign * (xKasseEnd - 0.01),
-              soffitMat,
-            ),
-          );
         }
       }
 
@@ -1418,14 +1403,18 @@ export function buildBuildingModel(
 
       // Dobbelt sett vindskier + vannbord på begge gavler
       const zVindOut = dir * (zEave + 0.035);
+      const innerVindBot0 = isEnclosedEaves ? yBot(0) - vSoffit : coverBase0 - 0.14;
+      const innerVindBotE = isEnclosedEaves
+        ? yBot(zEave + 0.035) - vSoffit
+        : yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear - 0.14;
       for (const sideSign of [-1, 1] as const) {
         const gx = sideSign * (totalRoofLenM / 2);
-        // Inner vindski
+        // Inner vindski (reaches down to soffit underside when enclosed)
         roofFinishGroup.add(
           createZYExtrudedMesh(
             [
-              [0, coverBase0 - 0.14],
-              [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear - 0.14],
+              [0, innerVindBot0],
+              [zVindOut, innerVindBotE],
               [zVindOut, yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear + 0.015],
               [0, coverBase0 + 0.015],
             ],
@@ -1587,52 +1576,19 @@ export function buildBuildingModel(
       roofFinishGroup.add(coverMesh);
     }
 
-    // Eave box ends flush with the gable wall & corner trim
-    const xKasseEnd = Math.min(totalRoofLenM / 2, lengthM / 2 + 0.094);
-    const kasseWidthX = xKasseEnd * 2;
-    const overhangSpanX = Math.max(0, totalRoofLenM / 2 - xKasseEnd);
-
     // High & Low Israft / fascia + Gutter at Low (North)
     const lowBot = yBotPult(zLow) - (isEnclosedEaves ? vSoffit : 0.002);
-    const lowTop = Math.max(lowBot + 0.165, yBotPult(zLow) + vRafter + 0.004);
-    const lowIsraft = createBoxMesh(kasseWidthX, lowTop - lowBot, 0.022, materials.trimWhite, geometries);
-    lowIsraft.position.set(0, (lowBot + lowTop) / 2, zLow - 0.011);
-
+    const lowTop = Math.max(lowBot + 0.165, yBotPult(zLow) + vRafter + vUnder + vPapp);
     const highBot = yBotPult(zHigh) - (isEnclosedEaves ? vSoffit : 0.002);
-    const highTop = Math.max(highBot + 0.19, yBotPult(zHigh) + vRafter + 0.004);
-    const highIsraft = createBoxMesh(kasseWidthX, highTop - highBot, 0.024, materials.trimWhite, geometries);
-    highIsraft.position.set(0, (highBot + highTop) / 2, zHigh + 0.012);
-
-    if (overhangSpanX > 0.01) {
-      const lowOhBot = yBotPult(zLow) + vRafter - (isEnclosedEaves ? vSoffit : 0.022);
-      const highOhBot = yBotPult(zHigh) + vRafter - (isEnclosedEaves ? vSoffit : 0.022);
-      for (const sideSign of [-1, 1] as const) {
-        const cx = sideSign * (xKasseEnd + overhangSpanX / 2);
-        const lowOh = createBoxMesh(
-          overhangSpanX,
-          Math.max(0.04, lowTop - lowOhBot),
-          0.022,
-          materials.trimWhite,
-          geometries,
-        );
-        lowOh.position.set(cx, (lowOhBot + lowTop) / 2, zLow - 0.011);
-        const highOh = createBoxMesh(
-          overhangSpanX,
-          Math.max(0.04, highTop - highOhBot),
-          0.024,
-          materials.trimWhite,
-          geometries,
-        );
-        highOh.position.set(cx, (highOhBot + highTop) / 2, zHigh + 0.012);
-        roofFinishGroup.add(lowOh, highOh);
-      }
-    }
-
-    const gutter = createBoxMesh(totalRoofLenM + 0.004, 0.055, 0.075, materials.roofMetal, geometries);
-    gutter.position.set(0, yBotPult(zLow) + vRafter + 0.012, zLow - 0.058);
-    roofFinishGroup.add(lowIsraft, highIsraft, gutter);
+    const highTop = Math.max(highBot + 0.19, yBotPult(zHigh) + vRafter + vUnder + vPapp);
 
     if (isEnclosedEaves) {
+      const lowIsraft = createBoxMesh(totalRoofLenM, lowTop - lowBot, 0.022, materials.trimWhite, geometries);
+      lowIsraft.position.set(0, (lowBot + lowTop) / 2, zLow - 0.011);
+      const highIsraft = createBoxMesh(totalRoofLenM, highTop - highBot, 0.024, materials.trimWhite, geometries);
+      highIsraft.position.set(0, (highBot + highTop) / 2, zHigh + 0.012);
+      roofFinishGroup.add(lowIsraft, highIsraft);
+
       const zWallAbs = widthM / 2 + 0.024;
       const eaveZones: Array<[number, number]> = [
         [zLow, -zWallAbs],
@@ -1654,7 +1610,7 @@ export function buildBuildingModel(
                 [zb, yBotPult(zb)],
                 [za, yBotPult(za)],
               ],
-              kasseWidthX,
+              totalRoofLenM,
               0,
               soffitMat,
             ),
@@ -1662,78 +1618,97 @@ export function buildBuildingModel(
         }
       }
 
-      // Gable overhang soffits on East & West + flush kasse-ende closure
+      // Gable overhang soffits directly in the rafter underside plane (flush with eave soffit)
+      const gableSoffitStart = lengthM / 2 + 0.012;
+      const gableSoffitW = Math.max(0.02, totalRoofLenM / 2 - gableSoffitStart);
       for (const sideSign of [-1, 1] as const) {
-        const innerStart = lengthM / 2 + 0.024;
-        if (xKasseEnd > innerStart + 0.015) {
-          const innerW = xKasseEnd - innerStart;
+        const xCenter = sideSign * (gableSoffitStart + gableSoffitW / 2);
+        roofFinishGroup.add(
+          createZYExtrudedMesh(
+            [
+              [-zWallAbs, yBotPult(-zWallAbs) - 0.004],
+              [zWallAbs, yBotPult(zWallAbs) - 0.004],
+              [zWallAbs, yBotPult(zWallAbs)],
+              [-zWallAbs, yBotPult(-zWallAbs)],
+            ],
+            gableSoffitW,
+            xCenter,
+            materials.claddingGroove,
+          ),
+        );
+
+        const gPlankCount = Math.max(1, Math.round(gableSoffitW / 0.098));
+        const gPlankW = gableSoffitW / gPlankCount;
+        for (let gp = 0; gp < gPlankCount; gp++) {
+          const px = sideSign * (gableSoffitStart + (gp + 0.5) * gPlankW);
           roofFinishGroup.add(
             createZYExtrudedMesh(
               [
-                [-widthM / 2, yBotPult(-widthM / 2) + vRafter - vSoffit],
-                [widthM / 2, yBotPult(widthM / 2) + vRafter - vSoffit],
-                [widthM / 2, yBotPult(widthM / 2) + vRafter],
-                [-widthM / 2, yBotPult(-widthM / 2) + vRafter],
+                [-zWallAbs, yBotPult(-zWallAbs) - vSoffit],
+                [zWallAbs, yBotPult(zWallAbs) - vSoffit],
+                [zWallAbs, yBotPult(zWallAbs)],
+                [-zWallAbs, yBotPult(-zWallAbs)],
               ],
-              Math.max(0.02, innerW - 0.004),
-              sideSign * (innerStart + innerW / 2),
-              soffitMat,
-            ),
-          );
-        }
-
-        if (overhangSpanX > 0.01) {
-          const gPlankCount = Math.max(1, Math.round(overhangSpanX / 0.098));
-          const gPlankW = overhangSpanX / gPlankCount;
-          for (let gp = 0; gp < gPlankCount; gp++) {
-            const px = sideSign * (xKasseEnd + (gp + 0.5) * gPlankW);
-            roofFinishGroup.add(
-              createZYExtrudedMesh(
-                [
-                  [zLow, yBotPult(zLow) + vRafter - vSoffit],
-                  [zHigh, yBotPult(zHigh) + vRafter - vSoffit],
-                  [zHigh, yBotPult(zHigh) + vRafter],
-                  [zLow, yBotPult(zLow) + vRafter],
-                ],
-                Math.max(0.02, gPlankW - 0.004),
-                px,
-                soffitMat,
-              ),
-            );
-          }
-        }
-
-        // Flush kasse-ende on both low and high eave ends at the gable wall / corner trim
-        const capZones: Array<[number, number]> = [
-          [zLow, -widthM / 2],
-          [widthM / 2, zHigh],
-        ];
-        for (const [zaEnd, zbEnd] of capZones) {
-          roofFinishGroup.add(
-            createZYExtrudedMesh(
-              [
-                [zaEnd, yBotPult(zaEnd) - vSoffit],
-                [zbEnd, yBotPult(zbEnd) - vSoffit],
-                [zbEnd, yBotPult(zbEnd) + vRafter],
-                [zaEnd, yBotPult(zaEnd) + vRafter],
-              ],
-              0.02,
-              sideSign * (xKasseEnd - 0.01),
+              Math.max(0.02, gPlankW - 0.004),
+              px,
               soffitMat,
             ),
           );
         }
       }
+    } else {
+      const xWallEnd = Math.min(totalRoofLenM / 2, lengthM / 2 + 0.024);
+      const overhangSpanX = Math.max(0, totalRoofLenM / 2 - xWallEnd);
+      const lowIsraft = createBoxMesh(xWallEnd * 2, lowTop - lowBot, 0.022, materials.trimWhite, geometries);
+      lowIsraft.position.set(0, (lowBot + lowTop) / 2, zLow - 0.011);
+      const highIsraft = createBoxMesh(xWallEnd * 2, highTop - highBot, 0.024, materials.trimWhite, geometries);
+      highIsraft.position.set(0, (highBot + highTop) / 2, zHigh + 0.012);
+      roofFinishGroup.add(lowIsraft, highIsraft);
+
+      if (overhangSpanX > 0.01) {
+        const lowOhBot = yBotPult(zLow) + vRafter - 0.022;
+        const highOhBot = yBotPult(zHigh) + vRafter - 0.022;
+        for (const sideSign of [-1, 1] as const) {
+          const cx = sideSign * (xWallEnd + overhangSpanX / 2);
+          const lowOh = createBoxMesh(
+            overhangSpanX,
+            Math.max(0.04, lowTop - lowOhBot),
+            0.022,
+            materials.trimWhite,
+            geometries,
+          );
+          lowOh.position.set(cx, (lowOhBot + lowTop) / 2, zLow - 0.011);
+          const highOh = createBoxMesh(
+            overhangSpanX,
+            Math.max(0.04, highTop - highOhBot),
+            0.024,
+            materials.trimWhite,
+            geometries,
+          );
+          highOh.position.set(cx, (highOhBot + highTop) / 2, zHigh + 0.012);
+          roofFinishGroup.add(lowOh, highOh);
+        }
+      }
     }
 
+    const gutter = createBoxMesh(totalRoofLenM + 0.004, 0.055, 0.075, materials.roofMetal, geometries);
+    gutter.position.set(0, yBotPult(zLow) + vRafter + 0.012, zLow - 0.058);
+    roofFinishGroup.add(gutter);
+
     // Vindskier & vannbord on both gables
+    const pultInnerBotLow = isEnclosedEaves
+      ? yBotPult(zLow - 0.03) - vSoffit
+      : yBotPult(zLow - 0.03) + coverBase - 0.14;
+    const pultInnerBotHigh = isEnclosedEaves
+      ? yBotPult(zHigh + 0.03) - vSoffit
+      : yBotPult(zHigh + 0.03) + coverBase - 0.14;
     for (const sideSign of [-1, 1] as const) {
       const gx = sideSign * (totalRoofLenM / 2);
       roofFinishGroup.add(
         createZYExtrudedMesh(
           [
-            [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase - 0.14],
-            [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase - 0.14],
+            [zLow - 0.03, pultInnerBotLow],
+            [zHigh + 0.03, pultInnerBotHigh],
             [zHigh + 0.03, yBotPult(zHigh + 0.03) + coverBase + 0.02],
             [zLow - 0.03, yBotPult(zLow - 0.03) + coverBase + 0.02],
           ],
