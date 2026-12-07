@@ -41,6 +41,51 @@ function createBoxMesh(
   return mesh;
 }
 
+function createVerticalBoardMesh(
+  x0: number,
+  x1: number,
+  y0: number,
+  yTopLeft: number,
+  yTopRight: number,
+  depth: number,
+  zCenter: number,
+  material: THREE.Material,
+  geometries: THREE.BufferGeometry[],
+  peakPoint?: { x: number; y: number } | null,
+): THREE.Mesh | null {
+  const w = x1 - x0;
+  if (w <= 0.008) return null;
+  const ytL = Math.max(y0, yTopLeft);
+  const ytR = Math.max(y0, yTopRight);
+  const maxH = Math.max(ytL, ytR, peakPoint ? peakPoint.y : y0) - y0;
+  if (maxH <= 0.015) return null;
+
+  if (!peakPoint && Math.abs(ytL - ytR) < 0.003) {
+    const h = (ytL + ytR) / 2 - y0;
+    const mesh = createBoxMesh(w, h, depth, material, geometries);
+    mesh.position.set((x0 + x1) / 2, y0 + h / 2, zCenter);
+    return mesh;
+  }
+
+  const shape = new THREE.Shape();
+  shape.moveTo(x0, y0);
+  shape.lineTo(x1, y0);
+  shape.lineTo(x1, ytR);
+  if (peakPoint && peakPoint.x > x0 + 0.003 && peakPoint.x < x1 - 0.003) {
+    shape.lineTo(peakPoint.x, Math.max(y0, peakPoint.y));
+  }
+  shape.lineTo(x0, ytL);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  geometries.push(geo);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.position.set(0, 0, zCenter - depth / 2);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 /**
  * Subtract 1D intervals [a, b] from [min, max]
  */
@@ -494,7 +539,13 @@ export function buildBuildingModel(
     const battenThick = 0.023;
     const battenWidth = 0.048;
     const boardW = (config.claddingWidthMm || 148) * MM;
-    const profile = config.claddingProfile || (config.claddingType === 'horizontal' ? 'dobbelfals_liggende' : 'tommermann');
+    const profile =
+      config.claddingProfile ||
+      (config.claddingType === 'horizontal' ? 'dobbelfals_liggende' : 'tommermann');
+    const claddingMat =
+      config.claddingType === 'vertical'
+        ? materials.claddingVertical
+        : materials.claddingHorizontal;
 
     const topYAt = (xPos: number): number => {
       if (isGable && ridgeExtraM > 0.01) {
@@ -510,14 +561,30 @@ export function buildBuildingModel(
       return wallH;
     };
 
+    const getBoardPeak = (x0: number, x1: number, segTop: number) => {
+      if (
+        isGable &&
+        config.roofType === 'saltak' &&
+        ridgeExtraM > 0.01 &&
+        x0 < wallLenM / 2 &&
+        x1 > wallLenM / 2
+      ) {
+        const peakY = Math.min(segTop, wallH + ridgeExtraM);
+        if (peakY > Math.max(topYAt(x0), topYAt(x1)) + 0.002) {
+          return { x: wallLenM / 2, y: peakY };
+        }
+      }
+      return null;
+    };
+
     if (config.claddingType === 'horizontal') {
-      // Vertical battens at CC 600
-      const battenXs = [0.024];
-      for (let bx = 0.6; bx < wallLenM - 0.08; bx += 0.6) battenXs.push(bx);
-      battenXs.push(wallLenM - 0.024);
+      // Vertical battens at CC 600 (inset slightly from ends/ridge so they never poke out)
+      const battenXs = [0.036];
+      for (let bx = 0.6; bx < wallLenM - 0.09; bx += 0.6) battenXs.push(bx);
+      battenXs.push(wallLenM - 0.036);
 
       for (const bx of battenXs) {
-        const bTop = topYAt(bx);
+        const bTop = Math.max(0.05, Math.min(topYAt(bx - 0.024), topYAt(bx + 0.024)) - 0.015);
         const overlapping = layout.openings.filter(
           (o) => bx > o.offsetMm * MM - 0.02 && bx < (o.offsetMm + o.widthMm) * MM + 0.02,
         );
@@ -544,7 +611,7 @@ export function buildBuildingModel(
         ? boardW
         : isFunkis
           ? boardW
-          : Math.max(0.04, boardPitch - 0.011); // 11 mm crisp shadow groove for dobbelfals
+          : Math.max(0.04, boardPitch - 0.011);
 
       const maxWallH =
         wallH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
@@ -580,16 +647,15 @@ export function buildBuildingModel(
         const segs = subtractIntervals(xMin, xMax, rowHoles);
         for (const [sx0, sx1] of segs) {
           const segW = sx1 - sx0;
-          const board = createBoxMesh(segW, actualH, 0.019, materials.cladding, geometries);
+          const board = createBoxMesh(segW, actualH, 0.019, claddingMat, geometries);
           if (isVestland) {
             board.position.set((sx0 + sx1) / 2, y0 + actualH / 2, battenThick + 0.014);
-            board.rotation.x = 0.085; // Bottom edge angled outward to cast crisp clapboard shadow
+            board.rotation.x = 0.085;
           } else {
             board.position.set((sx0 + sx1) / 2, y0 + actualH / 2, battenThick + 0.012);
-            // Recessed tongue strip behind shadow groove (prevents hollow gaps)
-            if (r < rows - 1 && y1 < maxWallH - 0.015) {
+            if (!isFunkis && r < rows - 1 && y1 < maxWallH - 0.015) {
               const grooveH = boardPitch - faceH + 0.004;
-              const backLip = createBoxMesh(segW, grooveH, 0.008, materials.cladding, geometries);
+              const backLip = createBoxMesh(segW, grooveH, 0.008, materials.claddingGroove, geometries);
               backLip.position.set((sx0 + sx1) / 2, y1 + grooveH / 2 - 0.002, battenThick + 0.004);
               kledningGroup.add(backLip);
             }
@@ -598,28 +664,28 @@ export function buildBuildingModel(
         }
       }
     } else {
-      // Stående kledning: horizontal spikerslag (CC 600)
+      // Stående kledning: horizontal spikerslag (CC 600), inset safely from wall ends and gable slopes
       const maxH =
         wallH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
       const lathYs: number[] = [];
-      for (let ly = 0.12; ly < maxH - 0.06; ly += 0.6) lathYs.push(ly);
+      for (let ly = 0.14; ly < maxH - 0.08; ly += 0.6) lathYs.push(ly);
 
       for (const ly of lathYs) {
-        let xMin = 0;
-        let xMax = wallLenM;
-        if (isGable && ly >= wallH && ridgeExtraM > 0.01) {
-          const frac = Math.min(1, (ly - wallH) / ridgeExtraM);
+        let xMin = 0.03;
+        let xMax = wallLenM - 0.03;
+        if (isGable && ly + 0.03 >= wallH && ridgeExtraM > 0.01) {
+          const frac = Math.min(1, (ly + 0.03 - wallH) / ridgeExtraM);
           if (config.roofType === 'saltak') {
-            const inset = (wallLenM / 2) * frac;
-            xMin = inset;
-            xMax = wallLenM - inset;
+            const inset = (wallLenM / 2) * frac + 0.04;
+            xMin = Math.max(xMin, inset);
+            xMax = Math.min(xMax, wallLenM - inset);
           } else if (side === 'east') {
-            xMax = wallLenM * (1 - frac);
+            xMax = Math.min(xMax, wallLenM * (1 - frac) - 0.04);
           } else {
-            xMin = wallLenM * frac;
+            xMin = Math.max(xMin, wallLenM * frac + 0.04);
           }
         }
-        if (xMax - xMin < 0.05) continue;
+        if (xMax - xMin < 0.08) continue;
 
         const rowHoles: Array<[number, number]> = layout.openings
           .filter((o) => ly + 0.024 > o.sillHeightMm * MM && ly - 0.024 < (o.sillHeightMm + o.heightMm) * MM)
@@ -632,81 +698,83 @@ export function buildBuildingModel(
         }
       }
 
+      const addVerticalColumn = (
+        xLeft: number,
+        xRight: number,
+        depth: number,
+        zCenter: number,
+        mat: THREE.Material,
+      ) => {
+        const clampedR = Math.min(wallLenM, xRight);
+        const clampedL = Math.max(0, xLeft);
+        if (clampedR - clampedL < 0.014) return;
+        const cx = (clampedL + clampedR) / 2;
+        const maxTop = Math.max(topYAt(clampedL), topYAt(clampedR), topYAt(cx));
+        const yHoles: Array<[number, number]> = layout.openings
+          .filter((o) => cx > o.offsetMm * MM - 0.015 && cx < (o.offsetMm + o.widthMm) * MM + 0.015)
+          .map((o) => [o.sillHeightMm * MM, (o.sillHeightMm + o.heightMm) * MM]);
+
+        for (const [y0, y1] of subtractIntervals(0, maxTop, yHoles)) {
+          const ytL = Math.min(y1, topYAt(clampedL));
+          const ytR = Math.min(y1, topYAt(clampedR));
+          const peak = getBoardPeak(clampedL, clampedR, y1);
+          const mesh = createVerticalBoardMesh(
+            clampedL,
+            clampedR,
+            y0,
+            ytL,
+            ytR,
+            depth,
+            zCenter,
+            mat,
+            geometries,
+            peak,
+          );
+          if (mesh) kledningGroup.add(mesh);
+        }
+      };
+
       if (profile === 'tommermann') {
-        const pitch = boardW + 0.042;
-        const overW = boardW <= 0.125 ? 0.073 : 0.098;
+        const gap = 0.038;
+        const pitch = boardW + gap;
+        const overW = Math.max(0.073, Math.round(boardW * 0.72 * 1000) / 1000);
         const cols = Math.ceil(wallLenM / pitch);
         for (let c = 0; c < cols; c++) {
-          const cx = c * pitch + boardW / 2;
-          if (cx > wallLenM - 0.02) continue;
-          const topY = topYAt(cx);
-          const overlapping = layout.openings.filter(
-            (o) => cx > o.offsetMm * MM - 0.02 && cx < (o.offsetMm + o.widthMm) * MM + 0.02,
-          );
-          const yHoles: Array<[number, number]> = overlapping.map((o) => [
-            o.sillHeightMm * MM,
-            (o.sillHeightMm + o.heightMm) * MM,
-          ]);
-          const segs = subtractIntervals(0, topY, yHoles);
-          for (const [y0, y1] of segs) {
-            const underW = Math.min(boardW, wallLenM - (cx - boardW / 2));
-            if (underW > 0.03) {
-              const under = createBoxMesh(underW, y1 - y0, 0.019, materials.cladding, geometries);
-              under.position.set(cx, (y0 + y1) / 2, battenThick + 0.01);
-              kledningGroup.add(under);
-            }
-          }
+          const leftX = c * pitch;
+          if (leftX >= wallLenM - 0.008) break;
+          addVerticalColumn(leftX, leftX + boardW, 0.019, battenThick + 0.0095, claddingMat);
 
-          // Overligger centered over gap
-          if (c < cols - 1) {
-            const ox = cx + pitch / 2;
-            if (ox < wallLenM - 0.03) {
-              const overTopY = topYAt(ox);
-              const overHoles: Array<[number, number]> = layout.openings
-                .filter((o) => ox > o.offsetMm * MM - 0.015 && ox < (o.offsetMm + o.widthMm) * MM + 0.015)
-                .map((o) => [o.sillHeightMm * MM, (o.sillHeightMm + o.heightMm) * MM]);
-              const overSegs = subtractIntervals(0, overTopY, overHoles);
-              for (const [y0, y1] of overSegs) {
-                const over = createBoxMesh(overW, y1 - y0, 0.019, materials.cladding, geometries);
-                over.position.set(ox, (y0 + y1) / 2, battenThick + 0.029);
-                kledningGroup.add(over);
-              }
-            }
+          // Overligger centered over the 38 mm gap between underliggere
+          const oxCenter = leftX + boardW + gap / 2;
+          if (oxCenter - overW / 2 < wallLenM - 0.01) {
+            addVerticalColumn(
+              oxCenter - overW / 2,
+              oxCenter + overW / 2,
+              0.022,
+              battenThick + 0.030,
+              claddingMat,
+            );
           }
         }
       } else if (profile === 'lavepanel') {
-        const pitch = boardW + 0.012;
+        const jointGap = 0.012;
+        const pitch = boardW + jointGap;
         const cols = Math.ceil(wallLenM / pitch);
         for (let c = 0; c < cols; c++) {
-          const cx = c * pitch + boardW / 2;
-          if (cx > wallLenM - 0.015) continue;
-          const topY = topYAt(cx);
-          const yHoles: Array<[number, number]> = layout.openings
-            .filter((o) => cx > o.offsetMm * MM - 0.02 && cx < (o.offsetMm + o.widthMm) * MM + 0.02)
-            .map((o) => [o.sillHeightMm * MM, (o.sillHeightMm + o.heightMm) * MM]);
-          for (const [y0, y1] of subtractIntervals(0, topY, yHoles)) {
-            const w = Math.min(boardW - 0.004, wallLenM - (cx - boardW / 2));
-            if (w > 0.025) {
-              const board = createBoxMesh(w, y1 - y0, 0.019, materials.cladding, geometries);
-              board.position.set(cx, (y0 + y1) / 2, battenThick + 0.01);
-              kledningGroup.add(board);
-            }
-          }
+          const leftX = c * pitch;
+          if (leftX >= wallLenM - 0.008) break;
+          addVerticalColumn(leftX, leftX + boardW, 0.019, battenThick + 0.0095, claddingMat);
 
-          // 23x48 dekklekt over joint
-          if (c < cols - 1) {
-            const lx = cx + pitch / 2;
-            if (lx < wallLenM - 0.025) {
-              const lTopY = topYAt(lx);
-              const lHoles: Array<[number, number]> = layout.openings
-                .filter((o) => lx > o.offsetMm * MM - 0.015 && lx < (o.offsetMm + o.widthMm) * MM + 0.015)
-                .map((o) => [o.sillHeightMm * MM, (o.sillHeightMm + o.heightMm) * MM]);
-              for (const [y0, y1] of subtractIntervals(0, lTopY, lHoles)) {
-                const lekt = createBoxMesh(0.044, y1 - y0, 0.023, materials.cladding, geometries);
-                lekt.position.set(lx, (y0 + y1) / 2, battenThick + 0.029);
-                kledningGroup.add(lekt);
-              }
-            }
+          // 23x48 dekklekt over the board joint
+          const lxCenter = leftX + boardW + jointGap / 2;
+          if (lxCenter - 0.022 < wallLenM - 0.01) {
+            addVerticalColumn(
+              lxCenter - 0.022,
+              lxCenter + 0.022,
+              0.023,
+              battenThick + 0.0305,
+              claddingMat,
+            );
           }
         }
       } else if (profile === 'spile_staende') {
@@ -714,61 +782,48 @@ export function buildBuildingModel(
         const pitch = boardW + gap;
         const cols = Math.ceil(wallLenM / pitch);
         for (let c = 0; c < cols; c++) {
-          const cx = c * pitch + boardW / 2;
-          if (cx > wallLenM - 0.01) continue;
-          const topY = topYAt(cx);
-          const yHoles: Array<[number, number]> = layout.openings
-            .filter((o) => cx > o.offsetMm * MM - 0.02 && cx < (o.offsetMm + o.widthMm) * MM + 0.02)
-            .map((o) => [o.sillHeightMm * MM, (o.sillHeightMm + o.heightMm) * MM]);
-          for (const [y0, y1] of subtractIntervals(0, topY, yHoles)) {
-            const w = Math.min(boardW, wallLenM - (cx - boardW / 2));
-            if (w > 0.02) {
-              const slat = createBoxMesh(w, y1 - y0, 0.021, materials.cladding, geometries);
-              slat.position.set(cx, (y0 + y1) / 2, battenThick + 0.011);
-              kledningGroup.add(slat);
-            }
-          }
+          const leftX = c * pitch;
+          if (leftX >= wallLenM - 0.008) break;
+          addVerticalColumn(leftX, leftX + boardW, 0.021, battenThick + 0.011, claddingMat);
         }
       } else {
         // dobbelfals_staende: crisp vertical boards with 10 mm recessed shadow groove
         const pitch = Math.max(0.06, boardW - 0.014);
-        const faceW = Math.max(0.04, pitch - 0.01);
+        const grooveW = 0.01;
+        const faceW = Math.max(0.04, pitch - grooveW);
         const cols = Math.ceil(wallLenM / pitch);
         for (let c = 0; c < cols; c++) {
-          const cx = c * pitch + faceW / 2;
-          if (cx > wallLenM - 0.01) continue;
-          const topY = topYAt(cx);
-          const yHoles: Array<[number, number]> = layout.openings
-            .filter((o) => cx > o.offsetMm * MM - 0.02 && cx < (o.offsetMm + o.widthMm) * MM + 0.02)
-            .map((o) => [o.sillHeightMm * MM, (o.sillHeightMm + o.heightMm) * MM]);
-          for (const [y0, y1] of subtractIntervals(0, topY, yHoles)) {
-            const w = Math.min(faceW, wallLenM - (cx - faceW / 2));
-            if (w > 0.02) {
-              const board = createBoxMesh(w, y1 - y0, 0.019, materials.cladding, geometries);
-              board.position.set(cx, (y0 + y1) / 2, battenThick + 0.012);
-              kledningGroup.add(board);
+          const leftX = c * pitch;
+          if (leftX >= wallLenM - 0.008) break;
+          addVerticalColumn(leftX, leftX + faceW, 0.019, battenThick + 0.012, claddingMat);
 
-              if (c < cols - 1 && cx + pitch / 2 < wallLenM - 0.015) {
-                const backLip = createBoxMesh(0.014, y1 - y0, 0.008, materials.cladding, geometries);
-                backLip.position.set(cx + faceW / 2 + 0.005, (y0 + y1) / 2, battenThick + 0.004);
-                kledningGroup.add(backLip);
-              }
-            }
+          const grooveCenter = leftX + faceW + grooveW / 2;
+          if (grooveCenter < wallLenM - 0.008) {
+            addVerticalColumn(
+              leftX + faceW - 0.002,
+              leftX + faceW + grooveW + 0.002,
+              0.008,
+              battenThick + 0.004,
+              materials.claddingGroove,
+            );
           }
         }
       }
     }
 
-    // Corner trim boards (hjørnekasser) on South & North ends
-    if (!isGable) {
-      const cornerH =
-        wallH + (config.roofType === 'pulttak' && side === 'south' ? ridgeExtraM : 0);
-      const c1 = createBoxMesh(0.095, cornerH, 0.022, materials.trimWhite, geometries);
-      c1.position.set(0.015, cornerH / 2, battenThick + 0.044);
-      const c2 = createBoxMesh(0.095, cornerH, 0.022, materials.trimWhite, geometries);
-      c2.position.set(wallLenM - 0.015, cornerH / 2, battenThick + 0.044);
-      kledningGroup.add(c1, c2);
-    }
+    // Corner trim boards (hjørnekasser) sealing all 4 outer corners
+    const cornerZ = battenThick + 0.052;
+    const cornerW = 0.112;
+    const cornerD = 0.022;
+    const cornerOffset = 0.038;
+    const leftCornerH = topYAt(0.005);
+    const rightCornerH = topYAt(wallLenM - 0.005);
+
+    const c1 = createBoxMesh(cornerW, leftCornerH, cornerD, materials.trimWhite, geometries);
+    c1.position.set(-cornerOffset, leftCornerH / 2, cornerZ);
+    const c2 = createBoxMesh(cornerW, rightCornerH, cornerD, materials.trimWhite, geometries);
+    c2.position.set(wallLenM + cornerOffset, rightCornerH / 2, cornerZ);
+    kledningGroup.add(c1, c2);
 
     registerPart(
       kledningGroup,

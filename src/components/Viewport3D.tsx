@@ -160,8 +160,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.02;
+    sun.shadow.bias = -0.0002;
+    sun.shadow.normalBias = 0.003;
     scene.add(sun);
 
     const fill = new THREE.DirectionalLight('#DAE8F5', 0.55);

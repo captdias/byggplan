@@ -9,6 +9,9 @@ export interface MaterialLibrary {
   insulation: THREE.MeshStandardMaterial;
   vindsperre: THREE.MeshStandardMaterial;
   cladding: THREE.MeshStandardMaterial;
+  claddingVertical: THREE.MeshStandardMaterial;
+  claddingHorizontal: THREE.MeshStandardMaterial;
+  claddingGroove: THREE.MeshStandardMaterial;
   trimWhite: THREE.MeshStandardMaterial;
   roofTiles: THREE.MeshStandardMaterial;
   roofShingles: THREE.MeshStandardMaterial;
@@ -184,24 +187,47 @@ export function createMaterialLibrary(
   );
   textures.push(vindsperreTex);
 
-  // 7. Cladding finish with subtle wood brushing
+  // 7. Cladding finish with subtle directional wood grain (vertical & horizontal)
   const finishHex = CLADDING_FINISHES[claddingFinish].hex;
-  const claddingTex = makeCanvasTexture(
-    256,
-    256,
+  const claddingHorizontalTex = makeCanvasTexture(
+    512,
+    512,
     (ctx, w, h) => {
       ctx.fillStyle = finishHex;
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 55; i++) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)';
-        ctx.fillRect(0, (i / 55) * h, w, 2);
+      for (let i = 0; i < 160; i++) {
+        const y = Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1) * h;
+        const len = 80 + Math.abs((Math.sin(i * 31.7) * 9123.1) % 1) * (w - 80);
+        const x = Math.abs((Math.sin(i * 78.233) * 19432.2) % 1) * (w - len * 0.4);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.032)' : 'rgba(255,255,255,0.025)';
+        ctx.fillRect(x, y, len, 1.5);
       }
     },
     maxAnisotropy,
     1,
     1,
   );
-  textures.push(claddingTex);
+  textures.push(claddingHorizontalTex);
+
+  const claddingVerticalTex = makeCanvasTexture(
+    512,
+    512,
+    (ctx, w, h) => {
+      ctx.fillStyle = finishHex;
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 160; i++) {
+        const x = Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1) * w;
+        const len = 80 + Math.abs((Math.sin(i * 31.7) * 9123.1) % 1) * (h - 80);
+        const y = Math.abs((Math.sin(i * 78.233) * 19432.2) % 1) * (h - len * 0.4);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.032)' : 'rgba(255,255,255,0.025)';
+        ctx.fillRect(x, y, 1.5, len);
+      }
+    },
+    maxAnisotropy,
+    1,
+    1,
+  );
+  textures.push(claddingVerticalTex);
 
   // 8. Roof tiles texture
   const tileTex = makeCanvasTexture(
@@ -336,11 +362,26 @@ export function createMaterialLibrary(
     side: THREE.DoubleSide,
   });
 
-  const cladding = new THREE.MeshStandardMaterial({
-    map: claddingTex,
-    roughness: 0.72,
+  const claddingHorizontal = new THREE.MeshStandardMaterial({
+    map: claddingHorizontalTex,
+    roughness: 0.78,
     metalness: 0.02,
   });
+
+  const claddingVertical = new THREE.MeshStandardMaterial({
+    map: claddingVerticalTex,
+    roughness: 0.78,
+    metalness: 0.02,
+  });
+
+  const claddingGrooveColor = new THREE.Color(finishHex).multiplyScalar(0.72);
+  const claddingGroove = new THREE.MeshStandardMaterial({
+    color: claddingGrooveColor,
+    roughness: 0.88,
+    metalness: 0.01,
+  });
+
+  const cladding = claddingHorizontal;
 
   const trimWhite = new THREE.MeshStandardMaterial({
     color: 0xf4f3ef,
@@ -397,7 +438,9 @@ export function createMaterialLibrary(
     osbChipboard,
     insulation,
     vindsperre,
-    cladding,
+    claddingHorizontal,
+    claddingVertical,
+    claddingGroove,
     trimWhite,
     roofTiles,
     roofShingles,
@@ -416,6 +459,9 @@ export function createMaterialLibrary(
     insulation,
     vindsperre,
     cladding,
+    claddingVertical,
+    claddingHorizontal,
+    claddingGroove,
     trimWhite,
     roofTiles,
     roofShingles,
