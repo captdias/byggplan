@@ -168,5 +168,5 @@ export interface CalculationResult {
 }
 
 export type ViewportTab = '3d' | '2d' | 'materials' | 'pricing';
-export type DrawingSubTab = 'plan' | 'bjelkelag' | 'fasader' | 'snitt';
+export type DrawingSubTab = 'plan' | 'bjelkelag' | 'stenderverk' | 'taksperrer' | 'fasader' | 'snitt';
 export type PriceQualityTier = 'budsjett' | 'standard' | 'premium';

@@ -81,6 +81,8 @@ export const Drawings2D: React.FC<Drawings2DProps> = ({ config, geometry, layers
   const subTabs: Array<{ id: DrawingSubTab; label: string }> = [
     { id: 'plan', label: 'Plantegning' },
     { id: 'bjelkelag', label: 'Bjelkelagsplan' },
+    { id: 'stenderverk', label: 'Stenderverk' },
+    { id: 'taksperrer', label: 'Takbjelker' },
     { id: 'fasader', label: '4 Fasadetegninger' },
     { id: 'snitt', label: 'Prinsippsnitt' },
   ];
@@ -110,7 +112,7 @@ export const Drawings2D: React.FC<Drawings2DProps> = ({ config, geometry, layers
     <div className="flex flex-col h-full bg-[#F7F7F5]">
       {/* Sub-toolbar for 2D sheets & export */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white border-b border-zinc-200">
-        <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-lg">
+        <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg">
           {subTabs.map((t) => (
             <button
               key={t.id}
@@ -153,6 +155,8 @@ export const Drawings2D: React.FC<Drawings2DProps> = ({ config, geometry, layers
         <div className="w-full max-w-[1060px] bg-white border border-zinc-300 rounded-lg shadow-xs p-3 md:p-5">
           {subTab === 'plan' && <FloorPlanSvg ref={svgRef} config={config} geometry={geometry} />}
           {subTab === 'bjelkelag' && <JoistPlanSvg ref={svgRef} config={config} geometry={geometry} />}
+          {subTab === 'stenderverk' && <WallFramingSvg ref={svgRef} config={config} geometry={geometry} />}
+          {subTab === 'taksperrer' && <RoofFramingSvg ref={svgRef} config={config} geometry={geometry} />}
           {subTab === 'fasader' && <ElevationsSvg ref={svgRef} config={config} geometry={geometry} />}
           {subTab === 'snitt' && (
             <SectionDetailSvg ref={svgRef} config={config} geometry={geometry} layers={layers} />
@@ -582,6 +586,625 @@ const JoistPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; g
   },
 );
 JoistPlanSvg.displayName = 'JoistPlanSvg';
+
+// ============================================================================
+// 2b. STENDERVERK (4 Vegger: Reisverk, sviller, overliggere & gavlspiss)
+// ============================================================================
+const WallFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; geometry: DerivedGeometry }>(
+  ({ config, geometry }, ref) => {
+    const W = 980;
+    const H = 680;
+
+    const maxSpan = Math.max(config.lengthMm, config.widthMm) + 200;
+    const maxWallH = config.wallHeightMm + geometry.ridgeHeightAboveWallMm + 160;
+    const scale = Math.min(350 / maxSpan, 195 / maxWallH);
+
+    const drawWallFrame = (side: WallSide, title: string, cx: number, baseY: number) => {
+      const isGable = side === 'east' || side === 'west';
+      const layout = geometry.wallLayouts[side];
+      const wLen = layout.wallLengthMm * scale;
+      const wx0 = cx - wLen / 2;
+      const toY = (yMm: number) => baseY - yMm * scale;
+      const ridgeExtraMm = geometry.ridgeHeightAboveWallMm;
+      const wallH = config.wallHeightMm;
+
+      // Gable triangular studs (east/west) or pulttak high wall extension (south)
+      const extraStudNodes: React.ReactNode[] = [];
+      let gableSlopeLine: React.ReactNode = null;
+
+      if (isGable && ridgeExtraMm > 20) {
+        const numGableStuds = Math.max(2, Math.floor((layout.wallLengthMm - 400) / 600));
+        for (let i = 1; i < numGableStuds; i++) {
+          const t = i / numGableStuds;
+          const gx = wx0 + t * wLen;
+          const topExtra =
+            config.roofType === 'saltak'
+              ? ridgeExtraMm * (1 - Math.abs(t - 0.5) * 2)
+              : side === 'east'
+                ? ridgeExtraMm * (1 - t)
+                : ridgeExtraMm * t;
+          if (topExtra > 60) {
+            const sw = Math.max(3, 48 * scale);
+            const sh = topExtra * scale;
+            extraStudNodes.push(
+              <rect
+                key={`gstud-${i}`}
+                x={gx - sw / 2}
+                y={toY(wallH + topExtra)}
+                width={sw}
+                height={sh}
+                fill="#F5D0A9"
+                stroke="#78350F"
+                strokeWidth={0.85}
+              />,
+            );
+          }
+        }
+        if (config.roofType === 'saltak') {
+          gableSlopeLine = (
+            <polyline
+              points={`${wx0},${toY(wallH)} ${wx0 + wLen / 2},${toY(wallH + ridgeExtraMm)} ${wx0 + wLen},${toY(wallH)}`}
+              fill="none"
+              stroke="#78350F"
+              strokeWidth={1.6}
+            />
+          );
+        } else {
+          const yL = side === 'east' ? toY(wallH + ridgeExtraMm) : toY(wallH);
+          const yR = side === 'east' ? toY(wallH) : toY(wallH + ridgeExtraMm);
+          gableSlopeLine = (
+            <line x1={wx0} y1={yL} x2={wx0 + wLen} y2={yR} stroke="#78350F" strokeWidth={1.6} />
+          );
+        }
+      } else if (!isGable && config.roofType === 'pulttak' && side === 'south' && ridgeExtraMm > 20) {
+        const plateH = Math.max(2.8, 48 * scale);
+        extraStudNodes.push(
+          <rect
+            key="pult-top"
+            x={wx0}
+            y={toY(wallH + ridgeExtraMm)}
+            width={wLen}
+            height={plateH}
+            fill="#F5D0A9"
+            stroke="#78350F"
+            strokeWidth={0.9}
+          />,
+        );
+        layout.verticalMembers.forEach((v, idx) => {
+          if (v.role === 'stud' || v.role === 'king' || v.role === 'corner') {
+            const sw = Math.max(2.8, v.widthMm * scale);
+            const extH = Math.max(2, (ridgeExtraMm - 48) * scale);
+            extraStudNodes.push(
+              <rect
+                key={`pult-ext-${idx}`}
+                x={wx0 + v.xMm * scale - sw / 2}
+                y={toY(wallH + ridgeExtraMm - 48)}
+                width={sw}
+                height={extH}
+                fill="#F5D0A9"
+                stroke="#78350F"
+                strokeWidth={0.8}
+              />,
+            );
+          }
+        });
+      }
+
+      // Regular studs for CC 600 callout on south wall
+      const regularStuds = layout.verticalMembers.filter((v) => v.role === 'stud');
+
+      return (
+        <g key={side}>
+          <text
+            x={cx}
+            y={toY(wallH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraMm : 0)) - 14}
+            textAnchor="middle"
+            fontSize={11}
+            fontWeight={700}
+            fill="#18181B"
+          >
+            {title}
+          </text>
+
+          {/* Opening rough-opening dashed indicators */}
+          {layout.openings.map((op) => {
+            const ox = wx0 + op.offsetMm * scale;
+            const ow = op.widthMm * scale;
+            const oy = toY(op.sillHeightMm + op.heightMm);
+            const oh = op.heightMm * scale;
+            return (
+              <g key={`op-ind-${op.id}`}>
+                <rect
+                  x={ox}
+                  y={oy}
+                  width={ow}
+                  height={oh}
+                  fill="#EFF6FF"
+                  stroke="#3B82F6"
+                  strokeWidth={0.9}
+                  strokeDasharray="3 2"
+                />
+                <text
+                  x={ox + ow / 2}
+                  y={oy + oh / 2 + 3}
+                  textAnchor="middle"
+                  fontSize={8.5}
+                  fontFamily="JetBrains Mono, monospace"
+                  fill="#1D4ED8"
+                >
+                  {op.widthMm}×{op.heightMm}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Horizontal plates & headers */}
+          {layout.horizontalMembers.map((h, idx) => {
+            const hx = wx0 + h.xStartMm * scale;
+            const hw = Math.max(4, h.lengthMm * scale);
+            const hy = toY(h.yStartMm + h.heightMm);
+            const hh = Math.max(2.8, h.heightMm * scale);
+            const isHeader = h.role === 'overligger';
+            return (
+              <rect
+                key={`hm-${idx}`}
+                x={hx}
+                y={hy}
+                width={hw}
+                height={hh}
+                fill={isHeader ? '#FDE68A' : '#F5D0A9'}
+                stroke={isHeader ? '#B45309' : '#78350F'}
+                strokeWidth={isHeader ? 1 : 0.85}
+              />
+            );
+          })}
+
+          {/* Vertical studs */}
+          {layout.verticalMembers.map((v, idx) => {
+            const vw = Math.max(2.8, v.widthMm * scale);
+            const vx = wx0 + v.xMm * scale - vw / 2;
+            const vy = toY(v.yStartMm + v.heightMm);
+            const vh = Math.max(2, v.heightMm * scale);
+            return (
+              <rect
+                key={`vm-${idx}`}
+                x={vx}
+                y={vy}
+                width={vw}
+                height={vh}
+                fill="#F5D0A9"
+                stroke="#78350F"
+                strokeWidth={0.85}
+              />
+            );
+          })}
+
+          {extraStudNodes}
+          {gableSlopeLine}
+
+          {/* CC 600 callout on south wall if two adjacent regular studs exist */}
+          {side === 'south' && regularStuds.length >= 2 && (
+            <DimLine
+              x1={wx0 + regularStuds[0].xMm * scale}
+              y1={toY(wallH * 0.5)}
+              x2={wx0 + regularStuds[1].xMm * scale}
+              y2={toY(wallH * 0.5)}
+              label="CC 600"
+              color="#B45309"
+            />
+          )}
+
+          {/* Wall dimensions */}
+          <DimLine
+            x1={wx0}
+            y1={baseY}
+            x2={wx0 + wLen}
+            y2={baseY}
+            label={`${layout.wallLengthMm} mm`}
+            offset={22}
+          />
+          <text
+            x={wx0 + wLen + 10}
+            y={toY(wallH / 2)}
+            fontSize={9}
+            fontFamily="JetBrains Mono, monospace"
+            fill="#1D4ED8"
+          >
+            H:{wallH}
+          </text>
+          {isGable && ridgeExtraMm > 20 && (
+            <text
+              x={wx0 + wLen + 10}
+              y={toY(wallH + ridgeExtraMm * 0.6)}
+              fontSize={8.5}
+              fontFamily="JetBrains Mono, monospace"
+              fill="#B45309"
+            >
+              +{Math.round(ridgeExtraMm)}
+            </text>
+          )}
+        </g>
+      );
+    };
+
+    const totalStuds = Object.values(geometry.wallLayouts).reduce(
+      (acc, l) => acc + l.verticalMembers.length,
+      0,
+    );
+
+    return (
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+        <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
+        <text x={24} y={28} fontSize={14} fontWeight={700} fill="#18181B">
+          STENDERVERK — ALLE 4 VEGGER (REISVERK)
+        </text>
+        <text x={24} y={45} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+          Stendere: {config.studDim} mm CC 600 ({totalStuds} deler) · Vegghøyde: {config.wallHeightMm} mm · Dobbel toppsvill
+        </text>
+
+        {drawWallFrame('south', 'VEGG SØR (FRONT — SETT UTENFRA)', 255, 295)}
+        {drawWallFrame('north', 'VEGG NORD (BAK — SETT UTENFRA)', 715, 295)}
+        {drawWallFrame('east', 'VEGG ØST (GAVL — SETT UTENFRA)', 255, 585)}
+        {drawWallFrame('west', 'VEGG VEST (GAVL — SETT UTENFRA)', 715, 585)}
+
+        {/* Legend */}
+        <g transform="translate(30, 654)">
+          <rect x={0} y={-9} width={14} height={10} fill="#F5D0A9" stroke="#78350F" />
+          <text x={20} y={0} fontSize={10} fill="#3F3F46">
+            Stendere, bunnsvill &amp; dobbel toppsvill ({config.studDim})
+          </text>
+          <rect x={315} y={-9} width={14} height={10} fill="#FDE68A" stroke="#B45309" />
+          <text x={335} y={0} fontSize={10} fill="#3F3F46">
+            Overligger over dør/vindu
+          </text>
+          <rect x={515} y={-9} width={14} height={10} fill="#EFF6FF" stroke="#3B82F6" strokeDasharray="3 2" />
+          <text x={535} y={0} fontSize={10} fill="#3F3F46">
+            Utsparing / lysåpning (B×H mm)
+          </text>
+        </g>
+      </svg>
+    );
+  },
+);
+WallFramingSvg.displayName = 'WallFramingSvg';
+
+// ============================================================================
+// 2c. TAKBJELKER / TAKSPERRER (Plan + Sperresnitt & Kappmål)
+// ============================================================================
+const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; geometry: DerivedGeometry }>(
+  ({ config, geometry }, ref) => {
+    const W = 960;
+    const H = 660;
+
+    // Left: Plan view of rafters
+    const totLenMm = config.lengthMm + config.gableOverhangMm * 2;
+    const totWidMm = config.widthMm + config.eaveOverhangMm * 2;
+    const planScale = Math.min(380 / totLenMm, 340 / totWidMm);
+
+    const rLen = totLenMm * planScale;
+    const rWid = totWidMm * planScale;
+    const planCx = 300;
+    const planCy = 325;
+    const rx0 = planCx - rLen / 2;
+    const ry0 = planCy - rWid / 2;
+
+    const bLen = config.lengthMm * planScale;
+    const bWid = config.widthMm * planScale;
+    const bx0 = planCx - bLen / 2;
+    const by0 = planCy - bWid / 2;
+    const wallT = Math.max(4, geometry.studDepthMm * planScale);
+    const rafterT = Math.max(3.5, 48 * planScale);
+    const ridgeH = Math.max(5, 48 * planScale);
+
+    // Right: Cross-section profile of rafter cut
+    const secCx = 765;
+    const secBaseY = 345;
+    const secMaxH = geometry.ridgeHeightAboveWallMm + geometry.rafterHeightMm + 300;
+    const secScale = Math.min(250 / totWidMm, 175 / Math.max(600, secMaxH));
+    const secWallSpan = config.widthMm * secScale;
+    const secEave = config.eaveOverhangMm * secScale;
+    const secRidgeH = geometry.ridgeHeightAboveWallMm * secScale;
+    const secRafterH = Math.max(7, geometry.rafterHeightMm * secScale);
+    const secWallX0 = secCx - secWallSpan / 2;
+    const secWallX1 = secCx + secWallSpan / 2;
+    const secEaveDrop = secEave * Math.tan(geometry.roofSlopeAngleRad);
+
+    const rafterCountTotal =
+      config.roofType === 'saltak'
+        ? geometry.rafterXPositionsMm.length * 2
+        : geometry.rafterXPositionsMm.length;
+
+    return (
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+        <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
+        <text x={24} y={28} fontSize={14} fontWeight={700} fill="#18181B">
+          TAKKONSTRUKSJON — TAKBJELKER &amp; SPERREPLAN
+        </text>
+        <text x={24} y={45} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+          {config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} {config.roofAngleDeg}° · Taksperrer: {config.rafterDim} mm CC 600 ({rafterCountTotal} stk) · Kapp-lengde: {geometry.rafterLengthMm} mm
+        </text>
+
+        {/* LEFT PANEL: PLAN VIEW */}
+        <text x={planCx} y={82} textAnchor="middle" fontSize={11.5} fontWeight={700} fill="#18181B">
+          PLAN — TAKSPERRER &amp; BÆRING
+        </text>
+
+        {/* Outer roof perimeter */}
+        <rect
+          x={rx0}
+          y={ry0}
+          width={rLen}
+          height={rWid}
+          fill="#FAFAFA"
+          stroke="#64748B"
+          strokeWidth={1.1}
+          strokeDasharray="6 4"
+        />
+
+        {/* Wall toppsvill perimeter */}
+        <rect x={bx0} y={by0} width={bLen} height={bWid} fill="none" stroke="#3F3F46" strokeWidth={wallT} strokeOpacity={0.35} />
+        <rect x={bx0} y={by0} width={bLen} height={bWid} fill="none" stroke="#3F3F46" strokeWidth={1} />
+
+        {/* Rafters */}
+        {config.roofType === 'saltak' ? (
+          <g>
+            {/* Mønedrager along ridge */}
+            <rect
+              x={bx0}
+              y={planCy - ridgeH / 2}
+              width={bLen}
+              height={ridgeH}
+              fill="#FDE68A"
+              stroke="#B45309"
+              strokeWidth={1.1}
+            />
+            {geometry.rafterXPositionsMm.map((xMm, idx) => {
+              const rx = planCx + xMm * planScale - rafterT / 2;
+              const collarLenPx = bWid * 0.46;
+              return (
+                <g key={`raf-${idx}`}>
+                  {/* North slope rafter */}
+                  <rect
+                    x={rx}
+                    y={ry0}
+                    width={rafterT}
+                    height={planCy - ridgeH / 2 - ry0}
+                    fill="#F5D0A9"
+                    stroke="#78350F"
+                    strokeWidth={0.85}
+                  />
+                  {/* South slope rafter */}
+                  <rect
+                    x={rx}
+                    y={planCy + ridgeH / 2}
+                    width={rafterT}
+                    height={ry0 + rWid - (planCy + ridgeH / 2)}
+                    fill="#F5D0A9"
+                    stroke="#78350F"
+                    strokeWidth={0.85}
+                  />
+                  {/* Hanebjelke collar tie */}
+                  <line
+                    x1={rx + rafterT / 2}
+                    y1={planCy - collarLenPx / 2}
+                    x2={rx + rafterT / 2}
+                    y2={planCy + collarLenPx / 2}
+                    stroke="#DC2626"
+                    strokeWidth={1}
+                    strokeDasharray="3 2"
+                  />
+                </g>
+              );
+            })}
+          </g>
+        ) : (
+          <g>
+            {geometry.rafterXPositionsMm.map((xMm, idx) => {
+              const rx = planCx + xMm * planScale - rafterT / 2;
+              return (
+                <rect
+                  key={`pult-raf-${idx}`}
+                  x={rx}
+                  y={ry0}
+                  width={rafterT}
+                  height={rWid}
+                  fill="#F5D0A9"
+                  stroke="#78350F"
+                  strokeWidth={0.9}
+                />
+              );
+            })}
+            {/* Slope direction arrow (High South -> Low North) */}
+            <g stroke="#1D4ED8" fill="#1D4ED8" strokeWidth={1.4}>
+              <line x1={planCx} y1={by0 + bWid * 0.72} x2={planCx} y2={by0 + bWid * 0.28} />
+              <polygon points={`${planCx},${by0 + bWid * 0.24} ${planCx - 4},${by0 + bWid * 0.32} ${planCx + 4},${by0 + bWid * 0.32}`} />
+              <rect x={planCx - 38} y={planCy - 8} width={76} height={15} fill="#FFFFFF" stroke="none" />
+              <text x={planCx} y={planCy + 3} textAnchor="middle" fontSize={9.5} fontWeight={600} stroke="none">
+                FALL {config.roofAngleDeg}° → NORD
+              </text>
+            </g>
+          </g>
+        )}
+
+        {/* CC 600 callout between 2nd & 3rd rafter */}
+        {geometry.rafterXPositionsMm.length >= 3 && (
+          <DimLine
+            x1={planCx + geometry.rafterXPositionsMm[1] * planScale}
+            y1={by0 + bWid * 0.25}
+            x2={planCx + geometry.rafterXPositionsMm[2] * planScale}
+            y2={by0 + bWid * 0.25}
+            label="CC 600"
+            color="#B45309"
+          />
+        )}
+
+        {/* Plan dimensions */}
+        <DimLine
+          x1={bx0}
+          y1={ry0 + rWid}
+          x2={bx0 + bLen}
+          y2={ry0 + rWid}
+          label={`Bygg ${config.lengthMm} mm`}
+          offset={24}
+        />
+        <DimLine
+          x1={rx0}
+          y1={ry0 + rWid}
+          x2={rx0 + rLen}
+          y2={ry0 + rWid}
+          label={`Taklengde ${totLenMm} mm`}
+          offset={52}
+          color="#64748B"
+        />
+        <DimLine
+          x1={rx0}
+          y1={ry0}
+          x2={rx0}
+          y2={ry0 + rWid}
+          label={`Takbredde ${totWidMm} mm`}
+          offset={-36}
+          vertical
+          color="#64748B"
+        />
+
+        {/* RIGHT PANEL: SPERREPROFIL & KAPPDETALJ */}
+        <rect
+          x={598}
+          y={70}
+          width={338}
+          height={525}
+          rx={6}
+          fill="#FAFAF9"
+          stroke="#E4E4E7"
+          strokeWidth={1.2}
+        />
+        <text x={767} y={96} textAnchor="middle" fontSize={11.5} fontWeight={700} fill="#18181B">
+          SPERREPROFIL &amp; KAPPMÅL
+        </text>
+
+        {/* Wall supports in section */}
+        <rect x={secWallX0} y={secBaseY} width={10} height={42} fill="#E4E4E0" stroke="#3F3F46" strokeWidth={1} />
+        <rect
+          x={secWallX1 - 10}
+          y={config.roofType === 'pulttak' ? secBaseY - secRidgeH : secBaseY}
+          width={10}
+          height={config.roofType === 'pulttak' ? 42 + secRidgeH : 42}
+          fill="#E4E4E0"
+          stroke="#3F3F46"
+          strokeWidth={1}
+        />
+
+        {config.roofType === 'saltak' ? (
+          <g>
+            {/* Left rafter */}
+            <polygon
+              points={`${secWallX0 - secEave},${secBaseY + secEaveDrop} ${secCx},${secBaseY - secRidgeH} ${secCx},${secBaseY - secRidgeH - secRafterH} ${secWallX0 - secEave},${secBaseY + secEaveDrop - secRafterH}`}
+              fill="#F5D0A9"
+              stroke="#78350F"
+              strokeWidth={1.2}
+            />
+            {/* Right rafter */}
+            <polygon
+              points={`${secCx},${secBaseY - secRidgeH} ${secWallX1 + secEave},${secBaseY + secEaveDrop} ${secWallX1 + secEave},${secBaseY + secEaveDrop - secRafterH} ${secCx},${secBaseY - secRidgeH - secRafterH}`}
+              fill="#F5D0A9"
+              stroke="#78350F"
+              strokeWidth={1.2}
+            />
+            {/* Mønedrager */}
+            <rect
+              x={secCx - 4}
+              y={secBaseY - secRidgeH - secRafterH}
+              width={8}
+              height={Math.max(12, secRafterH * 1.1)}
+              fill="#FDE68A"
+              stroke="#B45309"
+              strokeWidth={1.1}
+            />
+            {/* Hanebjelke */}
+            <rect
+              x={secCx - secWallSpan * 0.23}
+              y={secBaseY - secRidgeH * 0.48}
+              width={secWallSpan * 0.46}
+              height={7}
+              fill="#F5D0A9"
+              stroke="#DC2626"
+              strokeWidth={1}
+            />
+            <DimLine
+              x1={secWallX0}
+              y1={secBaseY}
+              x2={secWallX1}
+              y2={secBaseY}
+              label={`Spenn ${config.widthMm} mm`}
+              offset={56}
+            />
+          </g>
+        ) : (
+          <g>
+            {/* Pulttak single rafter (left low = North, right high = South) */}
+            <polygon
+              points={`${secWallX0 - secEave},${secBaseY + secEaveDrop} ${secWallX1 + secEave},${secBaseY - secRidgeH - secEaveDrop} ${secWallX1 + secEave},${secBaseY - secRidgeH - secEaveDrop - secRafterH} ${secWallX0 - secEave},${secBaseY + secEaveDrop - secRafterH}`}
+              fill="#F5D0A9"
+              stroke="#78350F"
+              strokeWidth={1.2}
+            />
+            <DimLine
+              x1={secWallX0}
+              y1={secBaseY}
+              x2={secWallX1}
+              y2={secBaseY}
+              label={`Spenn ${config.widthMm} mm`}
+              offset={56}
+            />
+          </g>
+        )}
+
+        {/* Technical specs table inside right panel */}
+        <g transform="translate(620, 455)" fontSize={10.5} fontFamily="JetBrains Mono, monospace">
+          <text x={0} y={0} fill="#18181B" fontWeight={700} fontFamily="Inter, sans-serif">
+            NØKKELMÅL TAKKONSTRUKSJON
+          </text>
+          <line x1={0} y1={8} x2={295} y2={8} stroke="#E4E4E7" />
+          <text x={0} y={26} fill="#52525B">Dimensjon:</text>
+          <text x={295} y={26} textAnchor="end" fill="#18181B" fontWeight={600}>{config.rafterDim} mm CC 600</text>
+          <text x={0} y={45} fill="#52525B">Kapp-lengde sperre:</text>
+          <text x={295} y={45} textAnchor="end" fill="#1D4ED8" fontWeight={700}>{geometry.rafterLengthMm} mm</text>
+          <text x={0} y={64} fill="#52525B">Takvinkel:</text>
+          <text x={295} y={64} textAnchor="end" fill="#18181B" fontWeight={600}>{config.roofAngleDeg}°</text>
+          <text x={0} y={83} fill="#52525B">Høydeforskjell tak:</text>
+          <text x={295} y={83} textAnchor="end" fill="#18181B" fontWeight={600}>{Math.round(geometry.ridgeHeightAboveWallMm)} mm</text>
+          <text x={0} y={102} fill="#52525B">Takfot / Gavlutstikk:</text>
+          <text x={295} y={102} textAnchor="end" fill="#18181B" fontWeight={600}>{config.eaveOverhangMm} / {config.gableOverhangMm} mm</text>
+        </g>
+
+        {/* Legend */}
+        <g transform="translate(30, 634)">
+          <rect x={0} y={-9} width={14} height={10} fill="#F5D0A9" stroke="#78350F" />
+          <text x={20} y={0} fontSize={10} fill="#3F3F46">
+            Taksperre {config.rafterDim} ({rafterCountTotal} stk)
+          </text>
+          {config.roofType === 'saltak' && (
+            <>
+              <rect x={210} y={-9} width={14} height={10} fill="#FDE68A" stroke="#B45309" />
+              <text x={230} y={0} fontSize={10} fill="#3F3F46">
+                Mønedrager 48×198
+              </text>
+              <line x1={365} y1={-4} x2={385} y2={-4} stroke="#DC2626" strokeWidth={1.5} strokeDasharray="3 2" />
+              <text x={392} y={0} fontSize={10} fill="#3F3F46">
+                Hanebjelke 48×148
+              </text>
+            </>
+          )}
+          <rect x={540} y={-9} width={14} height={10} fill="none" stroke="#64748B" strokeDasharray="3 2" />
+          <text x={560} y={0} fontSize={10} fill="#3F3F46">
+            Ytterkant tak / utstikk
+          </text>
+        </g>
+      </svg>
+    );
+  },
+);
+RoofFramingSvg.displayName = 'RoofFramingSvg';
 
 // ============================================================================
 // 3. 4 FASADETEGNINGER (Sør, Nord, Øst, Vest)
