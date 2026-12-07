@@ -3,6 +3,15 @@ export type FloorJoistDim = '48x148' | '48x198';
 export type FloorType = 'insulated' | 'uninsulated';
 export type StudDim = '48x98' | '48x148';
 export type CladdingType = 'horizontal' | 'vertical';
+export type CladdingProfile =
+  | 'tommermann'
+  | 'lavepanel'
+  | 'dobbelfals_staende'
+  | 'spile_staende'
+  | 'dobbelfals_liggende'
+  | 'vestlandspanel'
+  | 'funkis_liggende';
+export type CladdingWidthMm = 98 | 123 | 148 | 173 | 198;
 export type RoofType = 'saltak' | 'pulttak';
 export type RafterDim = '48x148' | '48x198' | '48x223';
 export type RoofingMaterial = 'takstein' | 'shingel' | 'metallplater';
@@ -46,6 +55,8 @@ export interface BuildingConfig {
   // Vegger
   studDim: StudDim;
   claddingType: CladdingType;
+  claddingProfile: CladdingProfile;
+  claddingWidthMm: CladdingWidthMm;
 
   // Tak
   roofType: RoofType;

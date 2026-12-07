@@ -232,6 +232,8 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     floorType,
     studDim,
     claddingType,
+    claddingProfile,
+    claddingWidthMm,
     roofType,
     roofAngleDeg,
     gableOverhangMm,
@@ -880,35 +882,69 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     defaultUnitPriceNok: 235,
   });
 
-  // Kledning & lekter
-  // Coverage width for 19x148 dobbelfals is ~130 mm (~7.7 lm/m²).
-  // For stående tømmermannskledning (19x148 + 19x98 with overlap), ~11.5 lm/m² total boards.
-  const claddingLmPerM2 = claddingType === 'horizontal' ? 7.8 : 11.4;
+  // Kledning & lekter (beregnet etter valgt kledningsprofil og bordbredde)
+  const effWidth = claddingWidthMm || 148;
+  let claddingLmPerM2 = 7.8;
+  let claddingName = 'Ytterkledning (grunnet)';
+  let claddingDim = `19x${effWidth} mm`;
+  let claddingPrice = Math.round(32 + (effWidth / 148) * 14);
+  let extraBattenLm = 0;
+
+  if (claddingProfile === 'tommermann') {
+    const overW = effWidth <= 123 ? 73 : 98;
+    const pitch = effWidth + 42;
+    claddingLmPerM2 = 2000 / pitch;
+    claddingName = 'Stående tømmermannskledning (under + overligger)';
+    claddingDim = `19x${effWidth} / 19x${overW}`;
+    claddingPrice = Math.round(28 + (effWidth / 148) * 13);
+  } else if (claddingProfile === 'lavepanel') {
+    const pitch = effWidth + 12;
+    claddingLmPerM2 = 1000 / pitch;
+    extraBattenLm = Math.round(netWallAreaM2 * (1000 / pitch) * 10) / 10;
+    claddingName = 'Stående låvepanel (kledningsbord + 23x48 dekklekt)';
+    claddingDim = `19x${effWidth} + 23x48`;
+  } else if (claddingProfile === 'dobbelfals_staende') {
+    claddingLmPerM2 = 1000 / Math.max(60, effWidth - 18);
+    claddingName = 'Stående dobbelfals kledning med skyggefuge';
+  } else if (claddingProfile === 'spile_staende') {
+    claddingLmPerM2 = 1000 / (effWidth + 16);
+    claddingName = 'Stående spilekledning med luftespalte';
+    claddingDim = `21x${effWidth} mm`;
+    claddingPrice = Math.round(36 + (effWidth / 148) * 14);
+  } else if (claddingProfile === 'vestlandspanel') {
+    claddingLmPerM2 = 1000 / Math.max(60, effWidth - 25);
+    claddingName = 'Vestlandspanel / liggende skråkledning';
+  } else if (claddingProfile === 'funkis_liggende') {
+    claddingLmPerM2 = 1000 / (effWidth + 10);
+    claddingName = 'Liggende funkis / rettkant med skyggefuge';
+  } else {
+    claddingLmPerM2 = 1000 / Math.max(60, effWidth - 18);
+    claddingName = 'Liggende dobbelfals ytterkledning (grunnet)';
+  }
+
   const netCladdingLm = Math.round(netWallAreaM2 * claddingLmPerM2 * 10) / 10;
   materials.push({
     id: 'mat-kledning',
     group: 'Kledning & lekter',
-    name:
-      claddingType === 'horizontal'
-        ? 'Liggende dobbelfals ytterkledning (grunnet)'
-        : 'Stående tømmermannskledning (under + overligger)',
-    dimension: claddingType === 'horizontal' ? '19x148 mm' : '19x148 / 19x98',
+    name: claddingName,
+    dimension: claddingDim,
     unit: 'lm',
     netQuantity: netCladdingLm,
     wasteFactor: 0.12,
     grossQuantity: Math.ceil(netCladdingLm * 1.12),
-    defaultUnitPriceNok: claddingType === 'horizontal' ? 46 : 41,
+    defaultUnitPriceNok: claddingPrice,
   });
 
+  const total23x48Lm = Math.round((lm23x48 + extraBattenLm) * 10) / 10;
   materials.push({
     id: 'mat-23x48',
     group: 'Kledning & lekter',
-    name: 'Sløyfer og utlekting',
+    name: extraBattenLm > 0 ? 'Sløyfer, utlekting og dekklekter' : 'Sløyfer og utlekting',
     dimension: '23x48 mm',
     unit: 'lm',
-    netQuantity: Math.round(lm23x48 * 10) / 10,
+    netQuantity: total23x48Lm,
     wasteFactor: 0.1,
-    grossQuantity: Math.ceil(lm23x48 * 1.1),
+    grossQuantity: Math.ceil(total23x48Lm * 1.1),
     defaultUnitPriceNok: 16,
   });
 

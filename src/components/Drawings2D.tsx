@@ -9,6 +9,7 @@ import {
   WallSide,
 } from '../types/building';
 import { downloadSvgElement, exportDrawingToPdf } from '../utils/exportDrawings';
+import { CLADDING_PROFILES } from '../engine/presets';
 
 interface Drawings2DProps {
   config: BuildingConfig;
@@ -615,20 +616,33 @@ const ElevationsSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; 
 
       const openings = geometry.wallLayouts[side].openings;
 
-      // Cladding hatch lines
+      // Cladding hatch lines reflecting profile & board width
       const hatchLines: React.ReactNode[] = [];
+      const wMm = config.claddingWidthMm || 148;
+      const pitchMm =
+        config.claddingProfile === 'tommermann'
+          ? wMm * 1.45
+          : config.claddingProfile === 'lavepanel'
+            ? wMm + 22
+            : config.claddingProfile === 'vestlandspanel'
+              ? Math.max(70, wMm - 22)
+              : config.claddingProfile === 'funkis_liggende'
+                ? wMm + 10
+                : config.claddingProfile === 'spile_staende'
+                  ? Math.max(48, wMm * 0.45) + 18
+                  : wMm;
       if (config.claddingType === 'horizontal') {
-        const step = Math.max(5, 140 * scale);
+        const step = Math.max(3.5, pitchMm * scale);
         for (let y = floorY - step; y > wallTopY + 2; y -= step) {
           hatchLines.push(
-            <line key={`h-${y}`} x1={wx0} y1={y} x2={wx0 + wallLen} y2={y} stroke="#D4D4CE" strokeWidth={0.7} />,
+            <line key={`h-${y}`} x1={wx0} y1={y} x2={wx0 + wallLen} y2={y} stroke="#BDBDB5" strokeWidth={0.75} />,
           );
         }
       } else {
-        const step = Math.max(6, 180 * scale);
+        const step = Math.max(3.5, pitchMm * scale);
         for (let x = wx0 + step; x < wx0 + wallLen - 2; x += step) {
           hatchLines.push(
-            <line key={`v-${x}`} x1={x} y1={wallTopY} x2={x} y2={floorY} stroke="#D4D4CE" strokeWidth={0.7} />,
+            <line key={`v-${x}`} x1={x} y1={wallTopY} x2={x} y2={floorY} stroke="#BDBDB5" strokeWidth={0.75} />,
           );
         }
       }
@@ -819,7 +833,10 @@ const ElevationsSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; 
           FASADETEGNINGER (NORD, SØR, ØST, VEST)
         </text>
         <text x={24} y={45} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
-          Takvinkel: {config.roofAngleDeg}° · Kledning: {config.claddingType === 'horizontal' ? 'Liggende' : 'Stående'} · Mønehøyde: {geometry.totalHeightMm} mm
+          Takvinkel: {config.roofAngleDeg}° ·{' '}
+          {CLADDING_PROFILES.find((p) => p.id === config.claddingProfile)?.label ??
+            (config.claddingType === 'horizontal' ? 'Liggende' : 'Stående')}{' '}
+          ({config.claddingWidthMm} mm) · Mønehøyde: {geometry.totalHeightMm} mm
         </text>
 
         {drawSingleElevation('south', 'FASADE SØR (FRONT)', 255, 330)}
@@ -1075,7 +1092,17 @@ const SectionDetailSvg = React.forwardRef<
             stroke="#78350F"
             strokeWidth={0.8}
           />
-          {callout(wallOuterX - 12, (floorTopY + wallTopY) / 2 - 90, 540, 310, `Utlekting 23x48 + ${config.claddingType === 'horizontal' ? 'liggende' : 'stående'} kledning`)}
+          {callout(
+            wallOuterX - 12,
+            (floorTopY + wallTopY) / 2 - 90,
+            540,
+            310,
+            `Utlekting 23x48 + ${
+              CLADDING_PROFILES.find((p) => p.id === config.claddingProfile)?.label ??
+              (config.claddingType === 'horizontal' ? 'liggende kledning' : 'stående kledning')
+            }`,
+            `${config.claddingWidthMm} mm`,
+          )}
           {callout(wallInnerX + 35, wallTopY - 14 - rafterH - 9, 540, 155, 'Sløyfer 23x48 + taklekter 30x48')}
         </g>
       )}

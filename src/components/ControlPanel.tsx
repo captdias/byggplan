@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import {
   BuildingConfig,
+  CladdingProfile,
   CladdingType,
+  CladdingWidthMm,
   FloorJoistDim,
   FloorType,
   FoundationType,
@@ -16,13 +18,16 @@ import {
   WallSide,
 } from '../types/building';
 import { clampOpeningToWall, getWallLength } from '../engine/calculations';
-import { WALL_LABELS } from '../engine/presets';
+import { CLADDING_PROFILES, WALL_LABELS } from '../engine/presets';
+import { CLADDING_FINISHES, CladdingFinishId } from '../three/textures';
 
 interface ControlPanelProps {
   config: BuildingConfig;
   onChangeConfig: (updater: (prev: BuildingConfig) => BuildingConfig) => void;
   layers: LayerVisibility;
   onChangeLayers: (updater: (prev: LayerVisibility) => LayerVisibility) => void;
+  claddingFinish: CladdingFinishId;
+  onChangeCladdingFinish: (finish: CladdingFinishId) => void;
 }
 
 type SectionId = 'dimensions' | 'foundation' | 'walls' | 'roof' | 'openings' | 'layers';
@@ -60,15 +65,47 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onChangeConfig,
   layers,
   onChangeLayers,
+  claddingFinish,
+  onChangeCladdingFinish,
 }) => {
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
     dimensions: true,
     foundation: false,
-    walls: false,
+    walls: true,
     roof: false,
     openings: false,
     layers: true,
   });
+
+  const activeCladdingProfile =
+    CLADDING_PROFILES.find((p) => p.id === config.claddingProfile) ?? CLADDING_PROFILES[0];
+  const claddingWidths: CladdingWidthMm[] = [98, 123, 148, 173, 198];
+
+  const handleCladdingDirectionChange = (dir: CladdingType) => {
+    onChangeConfig((prev) => {
+      const currentProfileMeta = CLADDING_PROFILES.find((p) => p.id === prev.claddingProfile);
+      const nextProfile: CladdingProfile =
+        currentProfileMeta && currentProfileMeta.type === dir
+          ? prev.claddingProfile
+          : dir === 'vertical'
+            ? 'tommermann'
+            : 'dobbelfals_liggende';
+      return {
+        ...prev,
+        claddingType: dir,
+        claddingProfile: nextProfile,
+      };
+    });
+  };
+
+  const handleCladdingProfileChange = (profileId: CladdingProfile) => {
+    const meta = CLADDING_PROFILES.find((p) => p.id === profileId);
+    onChangeConfig((prev) => ({
+      ...prev,
+      claddingProfile: profileId,
+      claddingType: meta ? meta.type : prev.claddingType,
+    }));
+  };
 
   const toggleSection = (id: SectionId) => {
     setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -255,7 +292,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         <SectionHeader
           id="walls"
           title="03. Vegger og kledning"
-          summary={`${config.studDim} CC600 · ${config.claddingType === 'horizontal' ? 'Liggende' : 'Stående'}`}
+          summary={`${config.studDim} · ${activeCladdingProfile.label} ${config.claddingWidthMm} mm`}
         />
         {openSections.walls && (
           <div className="px-4 pb-4 pt-1 space-y-3.5">
@@ -276,18 +313,135 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-zinc-700">Ytterkledning</label>
-              <select
-                value={config.claddingType}
-                onChange={(e) =>
-                  onChangeConfig((p) => ({ ...p, claddingType: e.target.value as CladdingType }))
-                }
-                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="vertical">Stående tømmermannskledning (19×148 + 19×98)</option>
-                <option value="horizontal">Liggende dobbelfals kledning (19×148)</option>
-              </select>
+              <label className="block text-xs font-medium text-zinc-700">Kledningsretning</label>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-zinc-100 p-1">
+                {(
+                  [
+                    { id: 'vertical', label: 'Stående kledning' },
+                    { id: 'horizontal', label: 'Liggende kledning' },
+                  ] as const
+                ).map((dir) => {
+                  const active = config.claddingType === dir.id;
+                  return (
+                    <button
+                      key={dir.id}
+                      type="button"
+                      onClick={() => handleCladdingDirectionChange(dir.id)}
+                      className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-white text-zinc-950 shadow-xs'
+                          : 'text-zinc-600 hover:text-zinc-950'
+                      }`}
+                    >
+                      {dir.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">
+                Kledningsbord / profil
+              </label>
+              <div className="space-y-1.5">
+                {CLADDING_PROFILES.filter((p) => p.type === config.claddingType).map((profile) => {
+                  const selected = config.claddingProfile === profile.id;
+                  return (
+                    <button
+                      key={profile.id}
+                      type="button"
+                      onClick={() => handleCladdingProfileChange(profile.id)}
+                      className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors ${
+                        selected
+                          ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
+                          : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-zinc-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">{profile.label}</span>
+                        {selected && (
+                          <span className="h-2 w-2 rounded-full bg-blue-700 shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5">{profile.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-zinc-700">Bordbredde</span>
+                <span className="font-mono font-semibold text-zinc-950">
+                  19 × {config.claddingWidthMm} mm
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {claddingWidths.map((w) => {
+                  const active = config.claddingWidthMm === w;
+                  return (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => onChangeConfig((p) => ({ ...p, claddingWidthMm: w }))}
+                      className={`rounded-md border py-1 text-[11px] font-mono font-medium transition-colors ${
+                        active
+                          ? 'border-blue-700 bg-blue-700 text-white'
+                          : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                      }`}
+                    >
+                      {w}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-zinc-700">Farge på kledning</span>
+                <span className="text-[11px] text-zinc-500">
+                  {CLADDING_FINISHES[claddingFinish].label}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 pt-0.5">
+                {(Object.keys(CLADDING_FINISHES) as CladdingFinishId[]).map((fid) => {
+                  const item = CLADDING_FINISHES[fid];
+                  const active = claddingFinish === fid;
+                  return (
+                    <button
+                      key={fid}
+                      type="button"
+                      title={item.label}
+                      onClick={() => onChangeCladdingFinish(fid)}
+                      className={`w-6 h-6 rounded-full border transition-transform ${
+                        active
+                          ? 'ring-2 ring-blue-700 ring-offset-1 scale-110 border-zinc-900'
+                          : 'border-zinc-400 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: item.swatch }}
+                      aria-label={item.label}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {!layers.kledning && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                <span>Kledningslaget er skjult i 3D og snitt.</span>
+                <button
+                  type="button"
+                  onClick={() => onChangeLayers((prev) => ({ ...prev, kledning: true }))}
+                  className="font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Vis kledning
+                </button>
+              </div>
+            )}
+
             <p className="text-[11px] text-zinc-500 leading-relaxed">
               Bunnsvill, dobbel toppsvill og utveksling (sidestendere, overligger og losholt) beregnes automatisk.
             </p>

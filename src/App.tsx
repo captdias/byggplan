@@ -103,6 +103,8 @@ export default function App() {
             onChangeConfig={handleConfigChange}
             layers={layers}
             onChangeLayers={setLayers}
+            claddingFinish={claddingFinish}
+            onChangeCladdingFinish={setCladdingFinish}
           />
         </div>
 

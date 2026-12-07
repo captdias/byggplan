@@ -1,4 +1,4 @@
-import { BuildingConfig, LayerVisibility } from '../types/building';
+import { BuildingConfig, CladdingProfile, CladdingType, LayerVisibility } from '../types/building';
 
 export const DEFAULT_LAYERS: LayerVisibility = {
   fundament: true,
@@ -8,6 +8,56 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   kledning: true,
   detaljer: true,
 };
+
+export const CLADDING_PROFILES: Array<{
+  id: CladdingProfile;
+  type: CladdingType;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'tommermann',
+    type: 'vertical',
+    label: 'Tømmermannskledning',
+    description: 'Tradisjonell stående over- og underligger',
+  },
+  {
+    id: 'lavepanel',
+    type: 'vertical',
+    label: 'Låvepanel (bord + lekt)',
+    description: 'Stående kledningsbord med 23×48 mm dekklekt',
+  },
+  {
+    id: 'dobbelfals_staende',
+    type: 'vertical',
+    label: 'Stående dobbelfals',
+    description: 'Moderne stående bord med tydelig skyggefuge',
+  },
+  {
+    id: 'spile_staende',
+    type: 'vertical',
+    label: 'Stående spilekledning',
+    description: 'Smale spiler med åpen spalte mot vindsperre',
+  },
+  {
+    id: 'dobbelfals_liggende',
+    type: 'horizontal',
+    label: 'Liggende dobbelfals',
+    description: 'Klassisk liggende bord med skarp skyggespor',
+  },
+  {
+    id: 'vestlandspanel',
+    type: 'horizontal',
+    label: 'Vestlandspanel (skrå)',
+    description: 'Overlappende skråstilte bord (supanel)',
+  },
+  {
+    id: 'funkis_liggende',
+    type: 'horizontal',
+    label: 'Liggende funkis / rettkant',
+    description: 'Rene horisontale bord med 10 mm skyggefuge',
+  },
+];
 
 export const BUILDING_PRESETS: Array<{
   id: string;
@@ -29,6 +79,8 @@ export const BUILDING_PRESETS: Array<{
       floorType: 'insulated',
       studDim: '48x148',
       claddingType: 'vertical',
+      claddingProfile: 'tommermann',
+      claddingWidthMm: 148,
       roofType: 'saltak',
       roofAngleDeg: 22,
       gableOverhangMm: 400,
@@ -80,6 +132,8 @@ export const BUILDING_PRESETS: Array<{
       floorType: 'uninsulated',
       studDim: '48x98',
       claddingType: 'horizontal',
+      claddingProfile: 'dobbelfals_liggende',
+      claddingWidthMm: 148,
       roofType: 'saltak',
       roofAngleDeg: 18,
       gableOverhangMm: 300,
@@ -122,6 +176,8 @@ export const BUILDING_PRESETS: Array<{
       floorType: 'insulated',
       studDim: '48x148',
       claddingType: 'vertical',
+      claddingProfile: 'dobbelfals_staende',
+      claddingWidthMm: 148,
       roofType: 'pulttak',
       roofAngleDeg: 10,
       gableOverhangMm: 450,

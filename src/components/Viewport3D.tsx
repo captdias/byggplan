@@ -344,34 +344,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     };
   }, []);
 
-  // Rebuild materials when cladding finish changes
+  const prevCladdingFinishRef = useRef<CladdingFinishId>(claddingFinish);
+
+  // Rebuild 3D geometry and/or materials whenever parametric config, geometry, or cladding finish changes
   useEffect(() => {
     const objs = sceneObjectsRef.current;
     if (!objs) return;
-    const oldMats = objs.materials;
-    const maxAniso = objs.renderer.capabilities.getMaxAnisotropy();
-    const newMats = createMaterialLibrary(maxAniso, objs.isSoftwareGl, claddingFinish);
-    objs.materials = newMats;
 
-    if (builtModelRef.current) {
-      objs.scene.remove(builtModelRef.current.root);
-      builtModelRef.current.dispose();
+    let oldMats: MaterialLibrary | null = null;
+    if (prevCladdingFinishRef.current !== claddingFinish) {
+      oldMats = objs.materials;
+      const maxAniso = objs.renderer.capabilities.getMaxAnisotropy();
+      objs.materials = createMaterialLibrary(maxAniso, objs.isSoftwareGl, claddingFinish);
+      prevCladdingFinishRef.current = claddingFinish;
     }
-    const built = buildBuildingModel(config, geometry, newMats);
-    for (const p of built.parts) {
-      p.object.visible = layersRef.current[p.layerKey];
-      p.object.position.copy(p.basePos).addScaledVector(p.explodeOffset, currentExplodeRef.current);
-    }
-    builtModelRef.current = built;
-    objs.scene.add(built.root);
-    oldMats.dispose();
-    requestRenderRef.current();
-  }, [claddingFinish]);
-
-  // Rebuild 3D geometry whenever parametric config changes
-  useEffect(() => {
-    const objs = sceneObjectsRef.current;
-    if (!objs) return;
 
     if (builtModelRef.current) {
       objs.scene.remove(builtModelRef.current.root);
@@ -385,11 +371,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     builtModelRef.current = built;
     objs.scene.add(built.root);
 
+    if (oldMats) {
+      oldMats.dispose();
+    }
+
     if (!objs.isSoftwareGl) {
       objs.renderer.compile(objs.scene, objs.camera);
     }
     requestRenderRef.current();
-  }, [config, geometry]);
+  }, [config, geometry, claddingFinish]);
 
   const setCameraPreset = (preset: CameraPreset) => {
     const maxDim = Math.max(config.lengthMm, config.widthMm) * 0.001;
