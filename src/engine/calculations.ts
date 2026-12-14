@@ -713,20 +713,21 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
       : 2 * (0.5 * (widthMm / 1000) * (ridgeHeightAboveWallMm / 1000));
   const netWallAreaM2 = Math.max(4, wallPerimeterM * (wallHeightMm / 1000) + gableTriangleM2 - openingAreaM2);
 
-  // Wall battens (23x48) incl. framing around windows & doors
+  // Wall battens (23x48) incl. framing around windows/doors and sloped gable top battens
   const openingBattenLm = openings.reduce(
     (s, o) => s + ((o.heightMm * 2 + o.widthMm * (o.type === 'window' ? 2 : 1)) / 1000),
     0,
   );
-  const wallBattenLm = Math.round((netWallAreaM2 * 2.1 + openingBattenLm) * 10) / 10;
+  const gableTopBattenLm = 2 * ((widthMm / 1000) / cosA);
+  const wallBattenLm = Math.round((netWallAreaM2 * 2.1 + openingBattenLm + gableTopBattenLm) * 10) / 10;
   cutList.push({
     id: 'cut-wall-battens',
     category: 'Kledning & Detalj',
     dimension: '23x48',
     description:
       claddingType === 'horizontal'
-        ? 'Utlekting vegg (vertikal CC 600 + rundt åpninger)'
-        : 'Spikerslag vegg (horisontal CC 600 + rundt åpninger)',
+        ? 'Utlekting vegg (vertikal CC 600, gavltopp & rundt åpninger)'
+        : 'Spikerslag vegg (horisontal CC 600, gavltopp & rundt åpninger)',
     lengthMm: wallHeightMm,
     quantity: Math.ceil(wallBattenLm / (wallHeightMm / 1000)),
     totalLinearMeters: wallBattenLm,

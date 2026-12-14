@@ -645,13 +645,58 @@ export function buildBuildingModel(
       wallLektingGroup.add(mbBack, mbShelf, mbLip);
     }
 
+    const hasSlopedGableBatten = isGable && ridgeExtraM > 0.02;
+    const gBattenClear = 0.004;
+    const gBattenDropV = hasSlopedGableBatten ? 0.048 / cosA : 0;
+
+    if (hasSlopedGableBatten) {
+      const addExtrudedGableBatten = (pts: Array<[number, number]>) => {
+        const shape = new THREE.Shape();
+        shape.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: battenThick, bevelEnabled: false });
+        geometries.push(geo);
+        const mesh = new THREE.Mesh(geo, materials.spruceWood);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        wallLektingGroup.add(mesh);
+      };
+
+      const xG0 = 0.03;
+      const xG1 = wallLenM - 0.03;
+      if (config.roofType === 'saltak') {
+        const xMid = wallLenM / 2;
+        addExtrudedGableBatten([
+          [xG0, topYAt(xG0) - gBattenClear - gBattenDropV],
+          [xMid, topYAt(xMid) - gBattenClear - gBattenDropV],
+          [xMid, topYAt(xMid) - gBattenClear],
+          [xG0, topYAt(xG0) - gBattenClear],
+        ]);
+        addExtrudedGableBatten([
+          [xMid, topYAt(xMid) - gBattenClear - gBattenDropV],
+          [xG1, topYAt(xG1) - gBattenClear - gBattenDropV],
+          [xG1, topYAt(xG1) - gBattenClear],
+          [xMid, topYAt(xMid) - gBattenClear],
+        ]);
+      } else {
+        addExtrudedGableBatten([
+          [xG0, topYAt(xG0) - gBattenClear - gBattenDropV],
+          [xG1, topYAt(xG1) - gBattenClear - gBattenDropV],
+          [xG1, topYAt(xG1) - gBattenClear],
+          [xG0, topYAt(xG0) - gBattenClear],
+        ]);
+      }
+    }
+
     const addOpeningTopBottomBattens = (op: Opening) => {
       const ox = op.offsetMm * MM;
       const oy = op.sillHeightMm * MM;
       const ow = op.widthMm * MM;
       const oh = op.heightMm * MM;
       if (ow < 0.08) return;
-      const headTopAllowed = Math.min(topYAt(ox + 0.02), topYAt(ox + ow - 0.02)) - 0.015;
+      const headTopAllowed =
+        Math.min(topYAt(ox + 0.02), topYAt(ox + ow - 0.02)) - gBattenClear - gBattenDropV - 0.006;
       if (oy + oh + 0.056 <= headTopAllowed) {
         const headBatten = createBoxMesh(ow, 0.048, battenThick, materials.spruceWood, geometries);
         headBatten.position.set(ox + ow / 2, oy + oh + 0.030, battenThick / 2);
@@ -684,7 +729,10 @@ export function buildBuildingModel(
       }
 
       for (const bx of battenXs) {
-        const bTop = Math.max(0.05, Math.min(topYAt(bx - 0.024), topYAt(bx + 0.024)) - 0.015);
+        const bTop = Math.max(
+          0.05,
+          Math.min(topYAt(bx - 0.024), topYAt(bx + 0.024)) - gBattenClear - gBattenDropV - 0.004,
+        );
         const overlapping = layout.openings.filter(
           (o) => bx > o.offsetMm * MM - 0.012 && bx < (o.offsetMm + o.widthMm) * MM + 0.012,
         );
@@ -773,7 +821,7 @@ export function buildBuildingModel(
       const maxH =
         wallTopBaseH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
       const lathYs: number[] = [];
-      for (let ly = 0.14; ly < maxH - 0.08; ly += 0.6) lathYs.push(ly);
+      for (let ly = 0.14; ly < maxH - gBattenDropV - 0.03; ly += 0.6) lathYs.push(ly);
       if (!isGable && maxH > 0.4) {
         const lastLy = lathYs.length > 0 ? lathYs[lathYs.length - 1] : 0;
         if (maxH - lastLy > 0.2) {
@@ -781,19 +829,20 @@ export function buildBuildingModel(
         }
       }
 
+      const gableThresholdY = wallTopBaseH - gBattenClear - gBattenDropV;
       for (const ly of lathYs) {
         let xMin = 0.03;
         let xMax = wallLenM - 0.03;
-        if (isGable && ly + 0.03 >= wallTopBaseH && ridgeExtraM > 0.01) {
-          const frac = Math.min(1, (ly + 0.03 - wallTopBaseH) / ridgeExtraM);
+        if (hasSlopedGableBatten && ly + 0.026 >= gableThresholdY) {
+          const frac = Math.min(1, (ly + 0.026 - gableThresholdY) / ridgeExtraM);
           if (config.roofType === 'saltak') {
-            const inset = (wallLenM / 2) * frac + 0.04;
+            const inset = (wallLenM / 2) * frac + 0.005;
             xMin = Math.max(xMin, inset);
             xMax = Math.min(xMax, wallLenM - inset);
           } else if (side === 'east') {
-            xMax = Math.min(xMax, wallLenM * (1 - frac) - 0.04);
+            xMax = Math.min(xMax, wallLenM * (1 - frac) - 0.005);
           } else {
-            xMin = Math.max(xMin, wallLenM * frac + 0.04);
+            xMin = Math.max(xMin, wallLenM * frac + 0.005);
           }
         }
         if (xMax - xMin < 0.08) continue;
@@ -818,7 +867,10 @@ export function buildBuildingModel(
         const y0 = op.type === 'door' ? 0.005 : Math.max(0.005, oy - 0.056);
         for (const sideBx of [ox - 0.026, ox + ow + 0.026]) {
           if (sideBx < 0.028 || sideBx > wallLenM - 0.028) continue;
-          const bTop = Math.max(0.05, Math.min(topYAt(sideBx - 0.024), topYAt(sideBx + 0.024)) - 0.015);
+          const bTop = Math.max(
+            0.05,
+            Math.min(topYAt(sideBx - 0.024), topYAt(sideBx + 0.024)) - gBattenClear - gBattenDropV - 0.004,
+          );
           const y1 = Math.min(bTop, oy + oh + 0.056);
           if (y1 - y0 > 0.06) {
             const vBatten = createBoxMesh(battenWidth, y1 - y0, battenThick, materials.spruceWood, geometries);
