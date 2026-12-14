@@ -626,37 +626,81 @@ export function buildBuildingModel(
       return null;
     };
 
+    // Musebånd (galvanisert musesperre langs bunnsvill under utlekting/kledning, avbrutt ved dører)
+    const doorHolesForMouseBand: Array<[number, number]> = layout.openings
+      .filter((o) => o.sillHeightMm <= 10)
+      .map((o) => [
+        Math.max(0, o.offsetMm * MM - 0.006),
+        Math.min(wallLenM, (o.offsetMm + o.widthMm) * MM + 0.006),
+      ]);
+    for (const [mx0, mx1] of subtractIntervals(0.004, wallLenM - 0.004, doorHolesForMouseBand)) {
+      const mLen = mx1 - mx0;
+      const mCx = (mx0 + mx1) / 2;
+      const mbBack = createBoxMesh(mLen, 0.042, 0.002, materials.steel, geometries);
+      mbBack.position.set(mCx, 0.021, 0.001);
+      const mbShelf = createBoxMesh(mLen, 0.003, 0.038, materials.steel, geometries);
+      mbShelf.position.set(mCx, 0.002, 0.019);
+      const mbLip = createBoxMesh(mLen, 0.013, 0.002, materials.steel, geometries);
+      mbLip.position.set(mCx, 0.007, 0.037);
+      wallLektingGroup.add(mbBack, mbShelf, mbLip);
+    }
+
+    const addOpeningTopBottomBattens = (op: Opening) => {
+      const ox = op.offsetMm * MM;
+      const oy = op.sillHeightMm * MM;
+      const ow = op.widthMm * MM;
+      const oh = op.heightMm * MM;
+      if (ow < 0.08) return;
+      const headTopAllowed = Math.min(topYAt(ox + 0.02), topYAt(ox + ow - 0.02)) - 0.015;
+      if (oy + oh + 0.056 <= headTopAllowed) {
+        const headBatten = createBoxMesh(ow, 0.048, battenThick, materials.spruceWood, geometries);
+        headBatten.position.set(ox + ow / 2, oy + oh + 0.030, battenThick / 2);
+        wallLektingGroup.add(headBatten);
+      }
+      if (op.type === 'window' && oy >= 0.065) {
+        const sillBatten = createBoxMesh(ow, 0.048, battenThick, materials.spruceWood, geometries);
+        sillBatten.position.set(ox + ow / 2, oy - 0.030, battenThick / 2);
+        wallLektingGroup.add(sillBatten);
+      }
+    };
+
     if (config.claddingType === 'horizontal') {
-      // Vertical battens at CC 600 + flanking battens along openings (inset slightly from ends/ridge)
-      const battenXs = [0.036];
-      for (let bx = 0.6; bx < wallLenM - 0.09; bx += 0.6) battenXs.push(bx);
+      // Flanking vertical battens around openings + CC 600 wall battens
+      const flankingXs: number[] = [];
       for (const o of layout.openings) {
         const leftBx = o.offsetMm * MM - 0.026;
         const rightBx = (o.offsetMm + o.widthMm) * MM + 0.026;
-        if (leftBx > 0.08 && battenXs.every((x) => Math.abs(x - leftBx) > 0.055)) {
-          battenXs.push(leftBx);
-        }
-        if (rightBx < wallLenM - 0.08 && battenXs.every((x) => Math.abs(x - rightBx) > 0.055)) {
-          battenXs.push(rightBx);
+        if (leftBx >= 0.028 && leftBx <= wallLenM - 0.028) flankingXs.push(leftBx);
+        if (rightBx >= 0.028 && rightBx <= wallLenM - 0.028) flankingXs.push(rightBx);
+      }
+      const battenXs = [...flankingXs];
+      const candidates = [0.036];
+      for (let bx = 0.6; bx < wallLenM - 0.09; bx += 0.6) candidates.push(bx);
+      candidates.push(wallLenM - 0.036);
+      for (const cx of candidates) {
+        if (battenXs.every((x) => Math.abs(x - cx) > 0.055)) {
+          battenXs.push(cx);
         }
       }
-      battenXs.push(wallLenM - 0.036);
 
       for (const bx of battenXs) {
         const bTop = Math.max(0.05, Math.min(topYAt(bx - 0.024), topYAt(bx + 0.024)) - 0.015);
         const overlapping = layout.openings.filter(
-          (o) => bx > o.offsetMm * MM - 0.018 && bx < (o.offsetMm + o.widthMm) * MM + 0.018,
+          (o) => bx > o.offsetMm * MM - 0.012 && bx < (o.offsetMm + o.widthMm) * MM + 0.012,
         );
         const yHoles: Array<[number, number]> = overlapping.map((o) => [
           o.sillHeightMm * MM,
           (o.sillHeightMm + o.heightMm) * MM,
         ]);
-        const segs = subtractIntervals(0, bTop, yHoles);
+        const segs = subtractIntervals(0.005, bTop, yHoles);
         for (const [y0, y1] of segs) {
           const bMesh = createBoxMesh(battenWidth, y1 - y0, battenThick, materials.spruceWood, geometries);
           bMesh.position.set(bx, (y0 + y1) / 2, battenThick / 2);
           wallLektingGroup.add(bMesh);
         }
+      }
+      for (const op of layout.openings) {
+        addOpeningTopBottomBattens(op);
       }
 
       const isVestland = profile === 'vestlandspanel';
@@ -755,14 +799,34 @@ export function buildBuildingModel(
         if (xMax - xMin < 0.08) continue;
 
         const rowHoles: Array<[number, number]> = layout.openings
-          .filter((o) => ly + 0.024 > o.sillHeightMm * MM && ly - 0.024 < (o.sillHeightMm + o.heightMm) * MM)
-          .map((o) => [o.offsetMm * MM, (o.offsetMm + o.widthMm) * MM]);
+          .filter((o) => ly + 0.024 > o.sillHeightMm * MM - 0.056 && ly - 0.024 < (o.sillHeightMm + o.heightMm) * MM + 0.056)
+          .map((o) => [o.offsetMm * MM - 0.052, (o.offsetMm + o.widthMm) * MM + 0.052]);
         const segs = subtractIntervals(xMin, xMax, rowHoles);
         for (const [sx0, sx1] of segs) {
           const lath = createBoxMesh(sx1 - sx0, 0.048, battenThick, materials.spruceWood, geometries);
           lath.position.set((sx0 + sx1) / 2, ly, battenThick / 2);
           wallLektingGroup.add(lath);
         }
+      }
+
+      // Vertikal utlekting + topp-/bunnlekt rundt alle vinduer og dører
+      for (const op of layout.openings) {
+        const ox = op.offsetMm * MM;
+        const oy = op.sillHeightMm * MM;
+        const ow = op.widthMm * MM;
+        const oh = op.heightMm * MM;
+        const y0 = op.type === 'door' ? 0.005 : Math.max(0.005, oy - 0.056);
+        for (const sideBx of [ox - 0.026, ox + ow + 0.026]) {
+          if (sideBx < 0.028 || sideBx > wallLenM - 0.028) continue;
+          const bTop = Math.max(0.05, Math.min(topYAt(sideBx - 0.024), topYAt(sideBx + 0.024)) - 0.015);
+          const y1 = Math.min(bTop, oy + oh + 0.056);
+          if (y1 - y0 > 0.06) {
+            const vBatten = createBoxMesh(battenWidth, y1 - y0, battenThick, materials.spruceWood, geometries);
+            vBatten.position.set(sideBx, (y0 + y1) / 2, battenThick / 2);
+            wallLektingGroup.add(vBatten);
+          }
+        }
+        addOpeningTopBottomBattens(op);
       }
 
       const addVerticalColumn = (
@@ -916,6 +980,12 @@ export function buildBuildingModel(
         outerFrameOffsetM - 0.02,
       );
 
+      const trimStyle = config.trimStyle ?? 'klassisk';
+      const sillStyle = config.sillStyle ?? 'tre_beslag';
+      const claddingSurfaceOffset =
+        profile === 'tommermann' || profile === 'lavepanel' ? 0.065 : 0.045;
+      const claddingOuterZ = 0.032 + claddingSurfaceOffset;
+
       for (const op of layout.openings) {
         const ox = op.offsetMm * MM;
         const oy = op.sillHeightMm * MM;
@@ -923,22 +993,9 @@ export function buildBuildingModel(
         const oh = op.heightMm * MM;
         const frameDepth = studDepthM * 0.55 + 0.06;
         const zCenter = frameDepth / 2;
-
-        // Outer casing (omramming)
-        const trimW = 0.075;
-        const trimT = 0.022;
-        const trimZ = 0.02 + 0.012 + battenThick + 0.048;
-
-        const leftTrim = createBoxMesh(trimW, oh + trimW, trimT, materials.trimWhite, geometries);
-        leftTrim.position.set(ox - trimW / 2 + 0.015, oy + oh / 2 + trimW / 4, trimZ);
-        const rightTrim = createBoxMesh(trimW, oh + trimW, trimT, materials.trimWhite, geometries);
-        rightTrim.position.set(ox + ow + trimW / 2 - 0.015, oy + oh / 2 + trimW / 4, trimZ);
-        const topTrim = createBoxMesh(ow + trimW * 1.6, trimW, trimT, materials.trimWhite, geometries);
-        topTrim.position.set(ox + ow / 2, oy + oh + trimW / 2 - 0.01, trimZ);
-        openingGroup.add(leftTrim, rightTrim, topTrim);
-
-        // Inner window/door jambs
         const jambT = 0.055;
+
+        // Inner window/door jambs (karm)
         const jL = createBoxMesh(jambT, oh, frameDepth, materials.windowFrame, geometries);
         jL.position.set(ox + jambT / 2, oy + oh / 2, zCenter);
         const jR = createBoxMesh(jambT, oh, frameDepth, materials.windowFrame, geometries);
@@ -949,10 +1006,158 @@ export function buildBuildingModel(
         jB.position.set(ox + ow / 2, oy + jambT / 2, zCenter);
         openingGroup.add(jL, jR, jT, jB);
 
+        // Utvendig smyg / utforing fra karm ut til kledning/omramming
+        const smygStartZ = Math.min(frameDepth - 0.015, 0.032);
+        const smygEndZ = trimStyle === 'listefri' ? claddingOuterZ + 0.008 : claddingOuterZ + 0.004;
+        const smygDepth = Math.max(0.025, smygEndZ - smygStartZ);
+        const smygCenterZ = (smygStartZ + smygEndZ) / 2;
+        const smygThick = 0.016;
+        const smygMat = trimStyle === 'listefri' && sillStyle === 'metall' ? materials.roofMetal : materials.trimWhite;
+
+        const smygL = createBoxMesh(smygThick, oh, smygDepth, smygMat, geometries);
+        smygL.position.set(ox + smygThick / 2, oy + oh / 2, smygCenterZ);
+        const smygR = createBoxMesh(smygThick, oh, smygDepth, smygMat, geometries);
+        smygR.position.set(ox + ow - smygThick / 2, oy + oh / 2, smygCenterZ);
+        const smygT = createBoxMesh(ow, smygThick, smygDepth, smygMat, geometries);
+        smygT.position.set(ox + ow / 2, oy + oh - smygThick / 2, smygCenterZ);
+        openingGroup.add(smygL, smygR, smygT);
+
+        // Omramming / utvendige lister + toppvannbrett
+        const sideW = trimStyle === 'enkel' ? 0.073 : trimStyle === 'listefri' ? 0 : 0.095;
+        const trimT = trimStyle === 'sveitser' ? 0.024 : 0.022;
+        const trimZ = claddingOuterZ + trimT / 2;
+        const sideRevealInset = 0.014;
+        const outerEdgeOffset = sideW - sideRevealInset;
+        const totalSpanW = ow + outerEdgeOffset * 2;
+
+        if (trimStyle === 'enkel') {
+          const topH = 0.073;
+          const sideStartY = op.type === 'window' ? oy - 0.024 : oy;
+          const sideH = oy + oh - sideStartY;
+          const lT = createBoxMesh(sideW, sideH, trimT, materials.trimWhite, geometries);
+          lT.position.set(ox - sideW / 2 + sideRevealInset, sideStartY + sideH / 2, trimZ);
+          const rT = createBoxMesh(sideW, sideH, trimT, materials.trimWhite, geometries);
+          rT.position.set(ox + ow + sideW / 2 - sideRevealInset, sideStartY + sideH / 2, trimZ);
+          const topT = createBoxMesh(totalSpanW, topH, trimT, materials.trimWhite, geometries);
+          topT.position.set(ox + ow / 2, oy + oh + topH / 2, trimZ);
+          openingGroup.add(lT, rT, topT);
+
+          // Overbeslag over topplist
+          const cap = createBoxMesh(totalSpanW + 0.024, 0.012, trimT + 0.018, materials.roofMetal, geometries);
+          cap.position.set(ox + ow / 2, oy + oh + topH + 0.004, trimZ + 0.006);
+          cap.rotation.x = 0.22;
+          openingGroup.add(cap);
+        } else if (trimStyle === 'klassisk') {
+          const topH = 0.115;
+          const ears = 0.024;
+          const sideStartY = op.type === 'window' ? oy - 0.024 : oy;
+          const sideH = oy + oh - sideStartY;
+          const lT = createBoxMesh(sideW, sideH, trimT, materials.trimWhite, geometries);
+          lT.position.set(ox - sideW / 2 + sideRevealInset, sideStartY + sideH / 2, trimZ);
+          const rT = createBoxMesh(sideW, sideH, trimT, materials.trimWhite, geometries);
+          rT.position.set(ox + ow + sideW / 2 - sideRevealInset, sideStartY + sideH / 2, trimZ);
+          const topT = createBoxMesh(totalSpanW + ears * 2, topH, trimT + 0.004, materials.trimWhite, geometries);
+          topT.position.set(ox + ow / 2, oy + oh + topH / 2, trimZ + 0.002);
+          openingGroup.add(lT, rT, topT);
+
+          // Knekter under ører
+          for (const kx of [ox - outerEdgeOffset - ears * 0.45, ox + ow + outerEdgeOffset + ears * 0.45]) {
+            const knekt = createBoxMesh(0.028, 0.042, 0.02, materials.trimWhite, geometries);
+            knekt.position.set(kx, oy + oh - 0.021, trimZ);
+            openingGroup.add(knekt);
+          }
+
+          // Skråstilt toppvannbrett + beslag over overstykke
+          const topCapW = totalSpanW + ears * 2 + 0.032;
+          const topCapD = trimT + 0.036;
+          const topWood = createBoxMesh(topCapW, 0.022, topCapD, materials.trimWhite, geometries);
+          topWood.position.set(ox + ow / 2, oy + oh + topH + 0.009, trimZ + 0.01);
+          topWood.rotation.x = 0.24;
+          const topMetal = createBoxMesh(topCapW + 0.004, 0.005, topCapD + 0.006, materials.roofMetal, geometries);
+          topMetal.position.set(ox + ow / 2, oy + oh + topH + 0.021, trimZ + 0.013);
+          topMetal.rotation.x = 0.24;
+          openingGroup.add(topWood, topMetal);
+        } else if (trimStyle === 'sveitser') {
+          const topH = 0.145;
+          const ears = 0.042;
+          const sideStartY = op.type === 'window' ? oy - 0.065 : oy;
+          const sideH = oy + oh - sideStartY;
+          const lT = createBoxMesh(sideW, sideH, trimT, materials.trimWhite, geometries);
+          lT.position.set(ox - sideW / 2 + sideRevealInset, sideStartY + sideH / 2, trimZ);
+          const rT = createBoxMesh(sideW, sideH, trimT, materials.trimWhite, geometries);
+          rT.position.set(ox + ow + sideW / 2 - sideRevealInset, sideStartY + sideH / 2, trimZ);
+          // Profilerte midtstriper på sidelister
+          const beadL = createBoxMesh(0.022, sideH - 0.02, 0.008, materials.trimWhite, geometries);
+          beadL.position.set(ox - sideW / 2 + sideRevealInset, sideStartY + sideH / 2, trimZ + trimT / 2 + 0.004);
+          const beadR = createBoxMesh(0.022, sideH - 0.02, 0.008, materials.trimWhite, geometries);
+          beadR.position.set(ox + ow + sideW / 2 - sideRevealInset, sideStartY + sideH / 2, trimZ + trimT / 2 + 0.004);
+
+          // Høy toppkrone + horisontal midtlist + hjørneknekter
+          const topT = createBoxMesh(totalSpanW + ears * 2, topH, trimT + 0.006, materials.trimWhite, geometries);
+          topT.position.set(ox + ow / 2, oy + oh + topH / 2, trimZ + 0.003);
+          const crownBand = createBoxMesh(totalSpanW + ears * 2 + 0.018, 0.024, trimT + 0.014, materials.trimWhite, geometries);
+          crownBand.position.set(ox + ow / 2, oy + oh + 0.012, trimZ + 0.006);
+          openingGroup.add(lT, rT, beadL, beadR, topT, crownBand);
+
+          for (const kx of [ox - outerEdgeOffset - ears * 0.5, ox + ow + outerEdgeOffset + ears * 0.5]) {
+            const knekt = createBoxMesh(0.036, 0.068, 0.024, materials.trimWhite, geometries);
+            knekt.position.set(kx, oy + oh - 0.034, trimZ + 0.002);
+            openingGroup.add(knekt);
+          }
+
+          // Skråstilt krone-vannbrett + beslag
+          const topCapW = totalSpanW + ears * 2 + 0.036;
+          const topCapD = trimT + 0.044;
+          const topWood = createBoxMesh(topCapW, 0.024, topCapD, materials.trimWhite, geometries);
+          topWood.position.set(ox + ow / 2, oy + oh + topH + 0.01, trimZ + 0.012);
+          topWood.rotation.x = 0.25;
+          const topMetal = createBoxMesh(topCapW + 0.004, 0.005, topCapD + 0.006, materials.roofMetal, geometries);
+          topMetal.position.set(ox + ow / 2, oy + oh + topH + 0.023, trimZ + 0.015);
+          topMetal.rotation.x = 0.25;
+          openingGroup.add(topWood, topMetal);
+
+          // Understykke under vindusvannbrett
+          if (op.type === 'window') {
+            const apron = createBoxMesh(totalSpanW + 0.04, 0.048, trimT, materials.trimWhite, geometries);
+            apron.position.set(ox + ow / 2, oy - 0.042, trimZ);
+            openingGroup.add(apron);
+          }
+        } else {
+          // listefri (funkis): kun smyg + slankt overbeslag
+          const overBeslag = createBoxMesh(ow + 0.018, 0.014, 0.028, materials.roofMetal, geometries);
+          overBeslag.position.set(ox + ow / 2, oy + oh + 0.005, claddingOuterZ + 0.008);
+          overBeslag.rotation.x = 0.24;
+          openingGroup.add(overBeslag);
+        }
+
         if (op.type === 'window') {
-          const sillTrim = createBoxMesh(ow + trimW * 1.4, 0.032, 0.06, materials.trimWhite, geometries);
-          sillTrim.position.set(ox + ow / 2, oy - 0.01, trimZ + 0.015);
-          openingGroup.add(sillTrim);
+          // Skråstilt vannbrett under vindu (trevannbrett + beslag eller slankt metallbeslag)
+          const sillOverhangSide = trimStyle === 'listefri' ? 0.022 : trimStyle === 'sveitser' ? 0.042 : 0.028;
+          const sillW =
+            trimStyle === 'listefri' ? ow + sillOverhangSide * 2 : totalSpanW + sillOverhangSide * 2;
+          const sillStartZ = smygStartZ;
+          const sillEndZ = claddingOuterZ + (trimStyle === 'listefri' ? 0.032 : trimT + 0.036);
+          const sillDepth = Math.max(0.055, sillEndZ - sillStartZ);
+          const sillCenterZ = (sillStartZ + sillEndZ) / 2;
+
+          if (sillStyle === 'tre_beslag') {
+            const woodSill = createBoxMesh(sillW, 0.026, sillDepth, materials.trimWhite, geometries);
+            woodSill.position.set(ox + ow / 2, oy - 0.008, sillCenterZ);
+            woodSill.rotation.x = 0.22;
+            const metalCap = createBoxMesh(sillW + 0.004, 0.005, sillDepth + 0.006, materials.roofMetal, geometries);
+            metalCap.position.set(ox + ow / 2, oy + 0.006, sillCenterZ + 0.003);
+            metalCap.rotation.x = 0.22;
+            const dripNose = createBoxMesh(sillW + 0.004, 0.014, 0.004, materials.roofMetal, geometries);
+            dripNose.position.set(ox + ow / 2, oy - 0.008 - sillDepth * 0.11, sillEndZ + 0.002);
+            openingGroup.add(woodSill, metalCap, dripNose);
+          } else {
+            const metalSill = createBoxMesh(sillW, 0.007, sillDepth + 0.008, materials.roofMetal, geometries);
+            metalSill.position.set(ox + ow / 2, oy - 0.004, sillCenterZ + 0.003);
+            metalSill.rotation.x = 0.24;
+            const dripNose = createBoxMesh(sillW, 0.018, 0.004, materials.roofMetal, geometries);
+            dripNose.position.set(ox + ow / 2, oy - 0.012 - sillDepth * 0.12, sillEndZ + 0.004);
+            openingGroup.add(metalSill, dripNose);
+          }
 
           const glass = createBoxMesh(
             Math.max(0.1, ow - jambT * 2),

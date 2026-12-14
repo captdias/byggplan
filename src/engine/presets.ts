@@ -1,4 +1,11 @@
-import { BuildingConfig, CladdingProfile, CladdingType, LayerVisibility } from '../types/building';
+import {
+  BuildingConfig,
+  CladdingProfile,
+  CladdingType,
+  LayerVisibility,
+  SillStyle,
+  WindowTrimStyle,
+} from '../types/building';
 
 export const DEFAULT_LAYERS: LayerVisibility = {
   fundament: true,
@@ -9,6 +16,41 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   kledning: true,
   detaljer: true,
 };
+
+export const TRIM_STYLES: Array<{
+  id: WindowTrimStyle;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'enkel',
+    label: 'Enkel rettkant',
+    description: '22×73 mm rette lister med skråstilt vannbrett og toppbeslag',
+  },
+  {
+    id: 'klassisk',
+    label: 'Klassisk med knekter',
+    description: '22×95 mm sidelister, bredt overstykke med ører og vannbrett',
+  },
+  {
+    id: 'sveitser',
+    label: 'Sveitser / herskapelig',
+    description: 'Profilerte sidelister, høy krone, knekter og understykke',
+  },
+  {
+    id: 'listefri',
+    label: 'Listefri (funkis)',
+    description: 'Ren innfelt smyg uten utvendige lister, kun beslag og vannbrett',
+  },
+];
+
+export const SILL_STYLES: Array<{
+  id: SillStyle;
+  label: string;
+}> = [
+  { id: 'tre_beslag', label: 'Trevannbrett + beslag' },
+  { id: 'metall', label: 'Metallbeslag (slankt)' },
+];
 
 export const CLADDING_PROFILES: Array<{
   id: CladdingProfile;
@@ -91,6 +133,8 @@ export const BUILDING_PRESETS: Array<{
       rafterDim: '48x198',
       roofingMaterial: 'takstein',
       eaveEnclosure: 'closed_white',
+      trimStyle: 'klassisk',
+      sillStyle: 'tre_beslag',
       openings: [
         {
           id: 'op-1',
@@ -147,6 +191,8 @@ export const BUILDING_PRESETS: Array<{
       rafterDim: '48x148',
       roofingMaterial: 'shingel',
       eaveEnclosure: 'open',
+      trimStyle: 'enkel',
+      sillStyle: 'tre_beslag',
       openings: [
         {
           id: 'op-b1',
@@ -194,6 +240,8 @@ export const BUILDING_PRESETS: Array<{
       rafterDim: '48x223',
       roofingMaterial: 'metallplater',
       eaveEnclosure: 'closed_cladding',
+      trimStyle: 'listefri',
+      sillStyle: 'metall',
       openings: [
         {
           id: 'op-p1',

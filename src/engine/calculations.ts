@@ -713,16 +713,38 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
       : 2 * (0.5 * (widthMm / 1000) * (ridgeHeightAboveWallMm / 1000));
   const netWallAreaM2 = Math.max(4, wallPerimeterM * (wallHeightMm / 1000) + gableTriangleM2 - openingAreaM2);
 
-  // Wall battens (23x48)
-  const wallBattenLm = Math.round(netWallAreaM2 * 2.1 * 10) / 10;
+  // Wall battens (23x48) incl. framing around windows & doors
+  const openingBattenLm = openings.reduce(
+    (s, o) => s + ((o.heightMm * 2 + o.widthMm * (o.type === 'window' ? 2 : 1)) / 1000),
+    0,
+  );
+  const wallBattenLm = Math.round((netWallAreaM2 * 2.1 + openingBattenLm) * 10) / 10;
   cutList.push({
     id: 'cut-wall-battens',
     category: 'Kledning & Detalj',
     dimension: '23x48',
-    description: claddingType === 'horizontal' ? 'Utlekting vegg (vertikal CC 600)' : 'Spikerslag vegg (horisontal CC 600)',
+    description:
+      claddingType === 'horizontal'
+        ? 'Utlekting vegg (vertikal CC 600 + rundt åpninger)'
+        : 'Spikerslag vegg (horisontal CC 600 + rundt åpninger)',
     lengthMm: wallHeightMm,
     quantity: Math.ceil(wallBattenLm / (wallHeightMm / 1000)),
     totalLinearMeters: wallBattenLm,
+  });
+
+  // Musebånd langs bunnsvill (avbrutt ved dører)
+  const doorWidthSumM = openings
+    .filter((o) => o.type === 'door' || o.sillHeightMm <= 10)
+    .reduce((s, o) => s + o.widthMm / 1000, 0);
+  const musebandLm = Math.max(1, Math.round((wallPerimeterM - doorWidthSumM) * 10) / 10);
+  cutList.push({
+    id: 'cut-museband',
+    category: 'Kledning & Detalj',
+    dimension: '30x42 stål',
+    description: 'Musebånd / musesperre langs bunnsvill (avbrutt ved dør)',
+    lengthMm: 1250,
+    quantity: Math.ceil(musebandLm / 1.25),
+    totalLinearMeters: musebandLm,
   });
 
   // Roof sløyfer & lekter
@@ -1118,16 +1140,54 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     defaultUnitPriceNok: 54,
   });
 
+  const activeTrimStyle = config.trimStyle ?? 'klassisk';
+  const activeSillStyle = config.sillStyle ?? 'tre_beslag';
+  const trimLmPerOpening =
+    activeTrimStyle === 'listefri'
+      ? 2.6 // utvendig smyg
+      : activeTrimStyle === 'enkel'
+        ? 4.2
+        : activeTrimStyle === 'sveitser'
+          ? 6.4
+          : 5.1; // klassisk
+  const trimDimLabel =
+    activeTrimStyle === 'enkel'
+      ? '22x73 mm'
+      : activeTrimStyle === 'listefri'
+        ? '16x73 smyg'
+        : '22x95 / 22x98 mm';
+
   materials.push({
     id: 'mat-vannbord',
     group: 'Kledning & lekter',
-    name: 'Vannbord og omramming',
-    dimension: '22x98 mm',
+    name:
+      activeTrimStyle === 'listefri'
+        ? 'Vannbord og utvendig smyg'
+        : `Vannbord og omramming (${
+            activeTrimStyle === 'sveitser'
+              ? 'sveitser'
+              : activeTrimStyle === 'enkel'
+                ? 'enkel rettkant'
+                : 'klassisk'
+          })`,
+    dimension: trimDimLabel,
     unit: 'lm',
-    netQuantity: Math.round((lm22x98 + openings.length * 4.5) * 10) / 10,
+    netQuantity: Math.round((lm22x98 + openings.length * trimLmPerOpening) * 10) / 10,
     wasteFactor: 0.1,
-    grossQuantity: Math.ceil((lm22x98 + openings.length * 4.5) * 1.1),
-    defaultUnitPriceNok: 39,
+    grossQuantity: Math.ceil((lm22x98 + openings.length * trimLmPerOpening) * 1.1),
+    defaultUnitPriceNok: activeTrimStyle === 'sveitser' ? 46 : 39,
+  });
+
+  materials.push({
+    id: 'mat-museband',
+    group: 'Kledning & lekter',
+    name: 'Musebånd (ventilert musesperre, galv. stål)',
+    dimension: '30x42 mm (1,25 m)',
+    unit: 'lm',
+    netQuantity: musebandLm,
+    wasteFactor: 0.1,
+    grossQuantity: Math.ceil(musebandLm * 1.1),
+    defaultUnitPriceNok: 42,
   });
 
   if (lm19x98Soffit > 0) {
@@ -1166,17 +1226,26 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     defaultUnitPriceNok: roofInfo.price,
   });
 
-  const beslagLm = Math.round(((totalRoofLengthMm * (roofType === 'saltak' ? 3 : 2)) / 1000) * 10) / 10;
+  const windowSillFlashLm = openings.reduce(
+    (s, o) => s + ((o.widthMm + (o.type === 'window' ? 500 : 250)) / 1000),
+    0,
+  );
+  const beslagLm = Math.round(
+    ((totalRoofLengthMm * (roofType === 'saltak' ? 3 : 2)) / 1000 + windowSillFlashLm) * 10,
+  ) / 10;
   materials.push({
     id: 'mat-beslag',
     group: 'Taktekking & beslag',
-    name: 'Takfotbeslag og vindskibeslag (lakkert stål)',
+    name:
+      activeSillStyle === 'metall'
+        ? 'Takfot-, vindski- og metallvannbrettbeslag'
+        : 'Takfot-, vindski- og topp-/vannbrettbeslag (stål)',
     dimension: '2,0 m lengder',
     unit: 'lm',
     netQuantity: beslagLm,
     wasteFactor: 0.05,
     grossQuantity: Math.ceil(beslagLm * 1.05),
-    defaultUnitPriceNok: 115,
+    defaultUnitPriceNok: activeSillStyle === 'metall' ? 128 : 115,
   });
 
   // Dører og vinduer

@@ -1615,14 +1615,35 @@ const ElevationsSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; 
           <rect x={wx0} y={wallTopY} width={wallLen} height={floorY - wallTopY} fill="#F4F4F0" stroke="#18181B" strokeWidth={1.3} />
           {hatchLines}
 
-          {/* Openings */}
+          {/* Openings + valgte lister og vannbrett */}
           {openings.map((op) => {
             const ox = wx0 + op.offsetMm * scale;
             const ow = op.widthMm * scale;
             const oh = op.heightMm * scale;
             const oy = floorY - (op.sillHeightMm + op.heightMm) * scale;
+            const trimStyle = config.trimStyle ?? 'klassisk';
+            const sillStyle = config.sillStyle ?? 'tre_beslag';
+            const sideT = trimStyle === 'enkel' ? 2.6 : trimStyle === 'listefri' ? 0 : 3.4;
+            const topT =
+              trimStyle === 'enkel' ? 2.6 : trimStyle === 'klassisk' ? 4.2 : trimStyle === 'sveitser' ? 5.2 : 0;
+            const ears = trimStyle === 'klassisk' ? 1.5 : trimStyle === 'sveitser' ? 2.8 : 0;
             return (
               <g key={op.id}>
+                {trimStyle !== 'listefri' && (
+                  <g fill="#FFFFFF" stroke="#475569" strokeWidth={0.7}>
+                    <rect x={ox - sideT} y={oy} width={sideT} height={oh} />
+                    <rect x={ox + ow} y={oy} width={sideT} height={oh} />
+                    <rect
+                      x={ox - sideT - ears}
+                      y={oy - topT}
+                      width={ow + sideT * 2 + ears * 2}
+                      height={topT}
+                    />
+                    {trimStyle === 'sveitser' && op.type === 'window' && (
+                      <rect x={ox - sideT - 1.2} y={oy + oh} width={ow + sideT * 2 + 2.4} height={2.4} />
+                    )}
+                  </g>
+                )}
                 <rect
                   x={ox}
                   y={oy}
@@ -1632,6 +1653,17 @@ const ElevationsSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; 
                   stroke="#18181B"
                   strokeWidth={1.3}
                 />
+                {op.type === 'window' && (
+                  <rect
+                    x={ox - sideT - 1.5}
+                    y={oy + oh - 0.5}
+                    width={ow + sideT * 2 + 3}
+                    height={sillStyle === 'metall' ? 1.6 : 2.3}
+                    fill={sillStyle === 'metall' ? '#334155' : '#FFFFFF'}
+                    stroke="#18181B"
+                    strokeWidth={0.7}
+                  />
+                )}
                 {op.type === 'window' && op.widthMm >= 1200 && (
                   <line x1={ox + ow / 2} y1={oy} x2={ox + ow / 2} y2={oy + oh} stroke="#18181B" strokeWidth={1} />
                 )}
@@ -1930,11 +1962,19 @@ const SectionDetailSvg = React.forwardRef<
         </g>
       )}
 
-      {/* 5a. LEKTING (Vegg utlekting/spikerslag + Tak sløyfer/taklekter) */}
+      {/* 5a. LEKTING (Vegg utlekting/spikerslag, musebånd + Tak sløyfer/taklekter) */}
       {layers.lekting && (
         <g>
           {/* Vegg utlekting / spikerslag */}
-          <rect x={wallOuterX - 9} y={wallTopY} width={5} height={floorTopY - wallTopY} fill="#FDE68A" stroke="#78350F" strokeWidth={0.7} />
+          <rect x={wallOuterX - 9} y={wallTopY} width={5} height={floorTopY - wallTopY - 2} fill="#FDE68A" stroke="#78350F" strokeWidth={0.7} />
+
+          {/* Musebånd (galvanisert L-profil under lekting/kledning) */}
+          <polyline
+            points={`${wallOuterX - 4},${floorTopY - 12} ${wallOuterX - 4},${floorTopY} ${wallOuterX - 13},${floorTopY} ${wallOuterX - 13},${floorTopY - 3}`}
+            fill="none"
+            stroke="#334155"
+            strokeWidth={1.8}
+          />
 
           {/* Tak sløyfe + lekt */}
           <polygon
@@ -1951,6 +1991,7 @@ const SectionDetailSvg = React.forwardRef<
             config.claddingType === 'horizontal' ? 'Utlekting vegg (vertikal CC 600)' : 'Spikerslag vegg (horisontal CC 600)',
             '23x48 mm',
           )}
+          {callout(wallOuterX - 9, floorTopY - 1, 540, 442, 'Musebånd / musesperre', 'galv. stål')}
           {callout(wallInnerX + 35, wallTopY - 14 - rafterH - 9, 540, 155, 'Sløyfer 23x48 + taklekter 30x48')}
         </g>
       )}

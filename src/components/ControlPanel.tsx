@@ -17,11 +17,13 @@ import {
   RoofingMaterial,
   RoofStructureType,
   RoofType,
+  SillStyle,
   StudDim,
   WallSide,
+  WindowTrimStyle,
 } from '../types/building';
 import { clampOpeningToWall, getWallLength } from '../engine/calculations';
-import { CLADDING_PROFILES, WALL_LABELS } from '../engine/presets';
+import { CLADDING_PROFILES, SILL_STYLES, TRIM_STYLES, WALL_LABELS } from '../engine/presets';
 import { CLADDING_FINISHES, CladdingFinishId } from '../three/textures';
 
 interface ControlPanelProps {
@@ -76,7 +78,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     foundation: false,
     walls: true,
     roof: true,
-    openings: false,
+    openings: true,
     layers: true,
   });
 
@@ -690,12 +692,74 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       <div>
         <SectionHeader
           id="openings"
-          title="05. Dører og vinduer"
-          summary={`${config.openings.filter((o) => o.type === 'door').length} dør · ${config.openings.filter((o) => o.type === 'window').length} vindu`}
+          title="05. Dører, vinduer og lister"
+          summary={`${config.openings.filter((o) => o.type === 'door').length} dør · ${config.openings.filter((o) => o.type === 'window').length} vindu · ${
+            TRIM_STYLES.find((t) => t.id === (config.trimStyle ?? 'klassisk'))?.label ?? 'Klassisk'
+          }`}
         />
         {openSections.openings && (
-          <div className="px-4 pb-4 pt-1 space-y-3">
-            <div className="flex items-center gap-2">
+          <div className="px-4 pb-4 pt-1 space-y-3.5">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">
+                Lister / omramming rundt dører og vinduer
+              </label>
+              <div className="space-y-1.5">
+                {TRIM_STYLES.map((style) => {
+                  const selected = (config.trimStyle ?? 'klassisk') === style.id;
+                  return (
+                    <button
+                      key={style.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig((p) => ({ ...p, trimStyle: style.id as WindowTrimStyle }))
+                      }
+                      className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors ${
+                        selected
+                          ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
+                          : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-zinc-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">{style.label}</span>
+                        {selected && (
+                          <span className="h-2 w-2 rounded-full bg-blue-700 shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5">{style.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">
+                Vannbrett under vindu
+              </label>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-zinc-100 p-1">
+                {SILL_STYLES.map((s) => {
+                  const active = (config.sillStyle ?? 'tre_beslag') === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig((p) => ({ ...p, sillStyle: s.id as SillStyle }))
+                      }
+                      className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'bg-white text-zinc-950 shadow-xs'
+                          : 'text-zinc-600 hover:text-zinc-950'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-0.5">
               <button
                 type="button"
                 onClick={() => addOpening('door')}
@@ -895,7 +959,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 {
                   key: 'lekting',
                   label: 'Lekting (vegg og tak)',
-                  sub: 'Sløyfer, taklekter, utlekting & spikerslag',
+                  sub: 'Musebånd, lekting rundt vindu, spikerslag, sløyfer & taklekter',
                 },
                 {
                   key: 'kledning',
