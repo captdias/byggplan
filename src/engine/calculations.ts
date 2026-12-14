@@ -578,16 +578,24 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
       quantity: 1,
       totalLinearMeters: totalRoofLengthMm / 1000,
     });
-    const collarLen = Math.round(widthMm * 0.45);
-    cutList.push({
-      id: 'cut-hanebjelke',
-      category: 'Tak',
-      dimension: '48x148',
-      description: 'Hanebjelke / strekkbjelke på sperrepar',
-      lengthMm: collarLen,
-      quantity: rafterXPositionsMm.length,
-      totalLinearMeters: (collarLen * rafterXPositionsMm.length) / 1000,
-    });
+    const interiorRafterPairs = rafterXPositionsMm.filter((x) => Math.abs(x) < lengthMm / 2 - 60).length;
+    if (ridgeHeightAboveWallMm >= 220 && tanA > 0.01 && interiorRafterPairs > 0) {
+      const vRafterMm = rafterHeightMm / cosA;
+      const collarSpanHalfMm = Math.min(
+        widthMm / 2 - 50,
+        (ridgeHeightAboveWallMm * 0.62 + vRafterMm * 0.55) / tanA,
+      );
+      const collarLen = Math.max(300, Math.round(collarSpanHalfMm * 2));
+      cutList.push({
+        id: 'cut-hanebjelke',
+        category: 'Tak',
+        dimension: '48x148',
+        description: 'Hanebjelke / strekkbjelke på innvendige sperrepar',
+        lengthMm: collarLen,
+        quantity: interiorRafterPairs,
+        totalLinearMeters: (collarLen * interiorRafterPairs) / 1000,
+      });
+    }
   }
 
   // Gable overhang outriggers (stikksperrer/kubbing)

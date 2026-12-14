@@ -477,23 +477,39 @@ export function buildBuildingModel(
 
     // Extra height for Pulttak south wall or Gable triangular studs
     if (isGable && ridgeExtraM > 0.02) {
+      const gableTopYAt = (xPos: number) => {
+        const tClamped = Math.max(0, Math.min(1, xPos / wallLenM));
+        if (config.roofType === 'saltak') {
+          return wallH + ridgeExtraM * (1 - Math.abs(tClamped - 0.5) * 2);
+        }
+        // East: left (t=0) is South (high), right (t=1) is North (low)
+        // West: left (t=0) is North (low), right (t=1) is South (high)
+        return side === 'east' ? wallH + ridgeExtraM * (1 - tClamped) : wallH + ridgeExtraM * tClamped;
+      };
       const numGableStuds = Math.max(2, Math.floor((wallLenM - 0.4) / 0.6));
       for (let i = 1; i < numGableStuds; i++) {
-        const t = i / numGableStuds;
-        const gx = t * wallLenM;
-        let topExtra = 0;
-        if (config.roofType === 'saltak') {
-          topExtra = ridgeExtraM * (1 - Math.abs(t - 0.5) * 2);
-        } else {
-          // East: left (t=0) is South (high), right (t=1) is North (low)
-          // West: left (t=0) is North (low), right (t=1) is South (high)
-          topExtra = side === 'east' ? ridgeExtraM * (1 - t) : ridgeExtraM * t;
-        }
-        if (topExtra > 0.08) {
-          const gStud = createBoxMesh(0.048, topExtra, studDepthM, materials.spruceWood, geometries);
-          gStud.position.set(gx, wallH + topExtra / 2, studDepthM / 2);
-          frameGroup.add(gStud);
-        }
+        const gx = (i / numGableStuds) * wallLenM;
+        const xL = gx - 0.024;
+        const xR = gx + 0.024;
+        const yL = gableTopYAt(xL);
+        const yR = gableTopYAt(xR);
+        const peakPt =
+          config.roofType === 'saltak' && xL < wallLenM / 2 && xR > wallLenM / 2
+            ? { x: wallLenM / 2, y: wallH + ridgeExtraM }
+            : null;
+        const gStud = createVerticalBoardMesh(
+          xL,
+          xR,
+          wallH,
+          yL,
+          yR,
+          studDepthM,
+          studDepthM / 2,
+          materials.spruceWood,
+          geometries,
+          peakPt,
+        );
+        if (gStud) frameGroup.add(gStud);
       }
     } else if (!isGable && config.roofType === 'pulttak' && side === 'south' && ridgeExtraM > 0.02) {
       // High wall studs extension for pulttak south wall
@@ -1189,11 +1205,31 @@ export function buildBuildingModel(
     );
     roofFrameGroup.add(ridgeBeam);
 
-    // 2. Hanebjelker (collar ties on interior rafters)
-    for (const rx of geometry.rafterXPositionsMm.map((x) => x * MM)) {
-      const tie = createBoxMesh(0.036, 0.12, widthM * 0.46, materials.spruceWood, geometries);
-      tie.position.set(rx, wallTopY + ridgeExtraM * 0.45, 0);
-      roofFrameGroup.add(tie);
+    // 2. Hanebjelker (collar ties on interior rafters, bevel-cut to engage both rafters cleanly)
+    if (ridgeExtraM >= 0.22 && tanA > 0.01) {
+      const tieH = Math.min(0.148, ridgeExtraM * 0.42);
+      const yTieBot = wallTopY + ridgeExtraM * 0.38;
+      const yTieTop = yTieBot + tieH;
+      const zTieBot = Math.min(widthM / 2 - 0.05, (pivotY + vRafter * 0.55 - yTieBot) / tanA);
+      const zTieTop = Math.max(0.04, (pivotY + vRafter * 0.55 - yTieTop) / tanA);
+      if (zTieBot > zTieTop + 0.05) {
+        for (const rx of rafterXs) {
+          if (Math.abs(rx) >= lengthM / 2 - 0.06) continue;
+          roofFrameGroup.add(
+            createZYExtrudedMesh(
+              [
+                [-zTieBot, yTieBot],
+                [zTieBot, yTieBot],
+                [zTieTop, yTieTop],
+                [-zTieTop, yTieTop],
+              ],
+              0.046,
+              rx,
+              materials.spruceWood,
+            ),
+          );
+        }
+      }
     }
 
     // 3. Both Saltak Slopes (+1 = South, -1 = North)

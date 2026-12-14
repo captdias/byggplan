@@ -960,7 +960,17 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
             />
             {geometry.rafterXPositionsMm.map((xMm, idx) => {
               const rx = planCx + xMm * planScale - rafterT / 2;
-              const collarLenPx = bWid * 0.46;
+              const isInterior = Math.abs(xMm) < config.lengthMm / 2 - 60;
+              const tanA = Math.tan(geometry.roofSlopeAngleRad);
+              const vRafterMm = geometry.rafterHeightMm / Math.cos(geometry.roofSlopeAngleRad);
+              const collarSpanMm =
+                geometry.ridgeHeightAboveWallMm >= 220 && tanA > 0.01
+                  ? Math.min(
+                      config.widthMm - 100,
+                      ((geometry.ridgeHeightAboveWallMm * 0.62 + vRafterMm * 0.55) / tanA) * 2,
+                    )
+                  : 0;
+              const collarLenPx = collarSpanMm * planScale;
               return (
                 <g key={`raf-${idx}`}>
                   {/* North slope rafter */}
@@ -983,16 +993,18 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
                     stroke="#78350F"
                     strokeWidth={0.85}
                   />
-                  {/* Hanebjelke collar tie */}
-                  <line
-                    x1={rx + rafterT / 2}
-                    y1={planCy - collarLenPx / 2}
-                    x2={rx + rafterT / 2}
-                    y2={planCy + collarLenPx / 2}
-                    stroke="#DC2626"
-                    strokeWidth={1}
-                    strokeDasharray="3 2"
-                  />
+                  {/* Hanebjelke collar tie (interior rafters only) */}
+                  {isInterior && collarLenPx > 6 && (
+                    <line
+                      x1={rx + rafterT / 2}
+                      y1={planCy - collarLenPx / 2}
+                      x2={rx + rafterT / 2}
+                      y2={planCy + collarLenPx / 2}
+                      stroke="#DC2626"
+                      strokeWidth={1.1}
+                      strokeDasharray="3 2"
+                    />
+                  )}
                 </g>
               );
             })}
@@ -1120,16 +1132,32 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
               stroke="#B45309"
               strokeWidth={1.1}
             />
-            {/* Hanebjelke */}
-            <rect
-              x={secCx - secWallSpan * 0.23}
-              y={secBaseY - secRidgeH * 0.48}
-              width={secWallSpan * 0.46}
-              height={7}
-              fill="#F5D0A9"
-              stroke="#DC2626"
-              strokeWidth={1}
-            />
+            {/* Hanebjelke (reaches cleanly into both rafters) */}
+            {geometry.ridgeHeightAboveWallMm >= 220 && (() => {
+              const tiePxH = Math.max(5, Math.min(8, secRidgeH * 0.42));
+              const yTieBotPx = secBaseY - secRidgeH * 0.38;
+              const yTieTopPx = yTieBotPx - tiePxH;
+              const tanA = Math.tan(geometry.roofSlopeAngleRad);
+              const halfSpanBotPx = Math.min(
+                secWallSpan / 2 - 2,
+                (secRidgeH * 0.62 + secRafterH * 0.55) / Math.max(0.05, tanA),
+              );
+              const halfSpanTopPx = Math.min(
+                halfSpanBotPx,
+                Math.max(
+                  4,
+                  (yTieTopPx - (secBaseY - secRidgeH - secRafterH * 0.55)) / Math.max(0.05, tanA),
+                ),
+              );
+              return (
+                <polygon
+                  points={`${secCx - halfSpanBotPx},${yTieBotPx} ${secCx + halfSpanBotPx},${yTieBotPx} ${secCx + halfSpanTopPx},${yTieTopPx} ${secCx - halfSpanTopPx},${yTieTopPx}`}
+                  fill="#F5D0A9"
+                  stroke="#DC2626"
+                  strokeWidth={1}
+                />
+              );
+            })()}
             <DimLine
               x1={secWallX0}
               y1={secBaseY}
