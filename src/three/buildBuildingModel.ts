@@ -576,7 +576,10 @@ export function buildBuildingModel(
       new THREE.Vector3(outward.x * 0.48, 1.25, outward.z * 0.48),
     );
 
-    // 3c. Lekting og ytterkledning
+    // 3c. Lekting og ytterkledning (skilt i hvert sitt lag)
+    const wallLektingGroup = new THREE.Group();
+    positionWallGroup(wallLektingGroup, side, lengthM, widthM, floorTopY, outerFrameOffsetM + 0.012);
+
     const kledningGroup = new THREE.Group();
     positionWallGroup(kledningGroup, side, lengthM, widthM, floorTopY, outerFrameOffsetM + 0.012);
 
@@ -624,15 +627,25 @@ export function buildBuildingModel(
     };
 
     if (config.claddingType === 'horizontal') {
-      // Vertical battens at CC 600 (inset slightly from ends/ridge so they never poke out)
+      // Vertical battens at CC 600 + flanking battens along openings (inset slightly from ends/ridge)
       const battenXs = [0.036];
       for (let bx = 0.6; bx < wallLenM - 0.09; bx += 0.6) battenXs.push(bx);
+      for (const o of layout.openings) {
+        const leftBx = o.offsetMm * MM - 0.026;
+        const rightBx = (o.offsetMm + o.widthMm) * MM + 0.026;
+        if (leftBx > 0.08 && battenXs.every((x) => Math.abs(x - leftBx) > 0.055)) {
+          battenXs.push(leftBx);
+        }
+        if (rightBx < wallLenM - 0.08 && battenXs.every((x) => Math.abs(x - rightBx) > 0.055)) {
+          battenXs.push(rightBx);
+        }
+      }
       battenXs.push(wallLenM - 0.036);
 
       for (const bx of battenXs) {
         const bTop = Math.max(0.05, Math.min(topYAt(bx - 0.024), topYAt(bx + 0.024)) - 0.015);
         const overlapping = layout.openings.filter(
-          (o) => bx > o.offsetMm * MM - 0.02 && bx < (o.offsetMm + o.widthMm) * MM + 0.02,
+          (o) => bx > o.offsetMm * MM - 0.018 && bx < (o.offsetMm + o.widthMm) * MM + 0.018,
         );
         const yHoles: Array<[number, number]> = overlapping.map((o) => [
           o.sillHeightMm * MM,
@@ -642,7 +655,7 @@ export function buildBuildingModel(
         for (const [y0, y1] of segs) {
           const bMesh = createBoxMesh(battenWidth, y1 - y0, battenThick, materials.spruceWood, geometries);
           bMesh.position.set(bx, (y0 + y1) / 2, battenThick / 2);
-          kledningGroup.add(bMesh);
+          wallLektingGroup.add(bMesh);
         }
       }
 
@@ -717,6 +730,12 @@ export function buildBuildingModel(
         wallTopBaseH + (isGable || (config.roofType === 'pulttak' && side === 'south') ? ridgeExtraM : 0);
       const lathYs: number[] = [];
       for (let ly = 0.14; ly < maxH - 0.08; ly += 0.6) lathYs.push(ly);
+      if (!isGable && maxH > 0.4) {
+        const lastLy = lathYs.length > 0 ? lathYs[lathYs.length - 1] : 0;
+        if (maxH - lastLy > 0.2) {
+          lathYs.push(maxH - 0.045);
+        }
+      }
 
       for (const ly of lathYs) {
         let xMin = 0.03;
@@ -742,7 +761,7 @@ export function buildBuildingModel(
         for (const [sx0, sx1] of segs) {
           const lath = createBoxMesh(sx1 - sx0, 0.048, battenThick, materials.spruceWood, geometries);
           lath.position.set((sx0 + sx1) / 2, ly, battenThick / 2);
-          kledningGroup.add(lath);
+          wallLektingGroup.add(lath);
         }
       }
 
@@ -874,9 +893,15 @@ export function buildBuildingModel(
     kledningGroup.add(c1, c2);
 
     registerPart(
+      wallLektingGroup,
+      'lekting',
+      new THREE.Vector3(outward.x * 0.70, 1.25, outward.z * 0.70),
+    );
+
+    registerPart(
       kledningGroup,
       'kledning',
-      new THREE.Vector3(outward.x * 0.92, 1.25, outward.z * 0.92),
+      new THREE.Vector3(outward.x * 0.94, 1.25, outward.z * 0.94),
     );
 
     // 3d. Detaljer: Windows & Doors (frames, trim, glass, door leaves)
@@ -972,7 +997,7 @@ export function buildBuildingModel(
       registerPart(
         openingGroup,
         'detaljer',
-        new THREE.Vector3(outward.x * 0.72, 1.25, outward.z * 0.72),
+        new THREE.Vector3(outward.x * 1.15, 1.25, outward.z * 1.15),
       );
     }
   }
@@ -2075,7 +2100,7 @@ export function buildBuildingModel(
 
   registerPart(roofFrameGroup, 'reisverk', new THREE.Vector3(0, 1.95, 0));
   registerPart(roofUnderGroup, 'vindsperre', new THREE.Vector3(0, 2.45, 0));
-  registerPart(roofBattensGroup, 'kledning', new THREE.Vector3(0, 2.9, 0));
+  registerPart(roofBattensGroup, 'lekting', new THREE.Vector3(0, 2.9, 0));
   registerPart(roofFinishGroup, 'detaljer', new THREE.Vector3(0, 3.4, 0));
 
   return {

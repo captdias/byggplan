@@ -813,7 +813,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           <div className="px-4 pb-4 pt-1 space-y-2.5">
             <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-1">
               <span>Skjul/vis lag for å inspisere konstruksjonen</span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() =>
@@ -822,6 +822,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       gulv: true,
                       reisverk: true,
                       vindsperre: true,
+                      lekting: true,
                       kledning: true,
                       detaljer: true,
                     }))
@@ -838,7 +839,26 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       fundament: true,
                       gulv: true,
                       reisverk: true,
+                      vindsperre: true,
+                      lekting: true,
+                      kledning: false,
+                      detaljer: false,
+                    }))
+                  }
+                  className="text-blue-700 hover:underline font-medium"
+                >
+                  Lekting
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeLayers(() => ({
+                      fundament: true,
+                      gulv: true,
+                      reisverk: true,
                       vindsperre: false,
+                      lekting: false,
                       kledning: false,
                       detaljer: false,
                     }))
@@ -873,14 +893,19 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   sub: 'Vindsperre yttervegg & rupanel/undertak',
                 },
                 {
+                  key: 'lekting',
+                  label: 'Lekting (vegg og tak)',
+                  sub: 'Sløyfer, taklekter, utlekting & spikerslag',
+                },
+                {
                   key: 'kledning',
-                  label: 'Lekting og kledning',
-                  sub: 'Sløyfer, taklekter, utlekting & ytterkledning',
+                  label: 'Ytterkledning',
+                  sub: 'Kledningsbord på yttervegger & hjørnekasser',
                 },
                 {
                   key: 'detaljer',
                   label: 'Detaljer og tekking',
-                  sub: 'Israft, doble vindskier, vannbord & taktekking',
+                  sub: 'Taktekking, vinduer, dører, israft & vindskier',
                 },
               ] as const
             ).map((item) => (

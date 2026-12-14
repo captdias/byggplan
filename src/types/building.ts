@@ -39,6 +39,7 @@ export interface LayerVisibility {
   gulv: boolean;
   reisverk: boolean;
   vindsperre: boolean;
+  lekting: boolean;
   kledning: boolean;
   detaljer: boolean;
 }

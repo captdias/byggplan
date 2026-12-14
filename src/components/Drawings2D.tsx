@@ -1900,7 +1900,7 @@ const SectionDetailSvg = React.forwardRef<
             />
           )}
 
-          {callout(wallOuterX + studW / 2, (floorTopY + wallTopY) / 2, 540, 380, 'Stenderverk CC 600 + dobbel toppsvill', `${config.studDim} mm`)}
+          {callout(wallOuterX + studW / 2, (floorTopY + wallTopY) / 2 + 20, 540, 406, 'Stenderverk CC 600 + dobbel toppsvill', `${config.studDim} mm`)}
           {callout(
             wallInnerX + 90,
             wallTopY - 32 - rafterH / 2,
@@ -1925,17 +1925,16 @@ const SectionDetailSvg = React.forwardRef<
             stroke="#334155"
             strokeWidth={0.8}
           />
-          {callout(wallOuterX - 2, (floorTopY + wallTopY) / 2 - 40, 540, 345, 'Vindsperre yttervegg', '12 mm / duk')}
+          {callout(wallOuterX - 2, (floorTopY + wallTopY) / 2 - 20, 540, 372, 'Vindsperre yttervegg', '12 mm / duk')}
           {callout(wallInnerX + 60, wallTopY - 24 - rafterH - 3, 540, 190, 'Undertak rupanel + papp', '18x120 mm')}
         </g>
       )}
 
-      {/* 5. LEKTING & KLEDNING */}
-      {layers.kledning && (
+      {/* 5a. LEKTING (Vegg utlekting/spikerslag + Tak sløyfer/taklekter) */}
+      {layers.lekting && (
         <g>
-          {/* Vegg utlekting + kledning */}
-          <rect x={wallOuterX - 9} y={wallTopY} width={5} height={floorTopY - wallTopY} fill="#E2E8F0" stroke="#94A3B8" strokeWidth={0.6} />
-          <rect x={wallOuterX - 15} y={wallTopY} width={6} height={floorTopY - wallTopY} fill="#64748B" stroke="#18181B" strokeWidth={1} />
+          {/* Vegg utlekting / spikerslag */}
+          <rect x={wallOuterX - 9} y={wallTopY} width={5} height={floorTopY - wallTopY} fill="#FDE68A" stroke="#78350F" strokeWidth={0.7} />
 
           {/* Tak sløyfe + lekt */}
           <polygon
@@ -1945,17 +1944,30 @@ const SectionDetailSvg = React.forwardRef<
             strokeWidth={0.8}
           />
           {callout(
+            wallOuterX - 6.5,
+            (floorTopY + wallTopY) / 2 - 55,
+            540,
+            340,
+            config.claddingType === 'horizontal' ? 'Utlekting vegg (vertikal CC 600)' : 'Spikerslag vegg (horisontal CC 600)',
+            '23x48 mm',
+          )}
+          {callout(wallInnerX + 35, wallTopY - 14 - rafterH - 9, 540, 155, 'Sløyfer 23x48 + taklekter 30x48')}
+        </g>
+      )}
+
+      {/* 5b. YTTERKLEDNING */}
+      {layers.kledning && (
+        <g>
+          <rect x={wallOuterX - 15} y={wallTopY} width={6} height={floorTopY - wallTopY} fill="#64748B" stroke="#18181B" strokeWidth={1} />
+          {callout(
             wallOuterX - 12,
             (floorTopY + wallTopY) / 2 - 90,
             540,
-            310,
-            `Utlekting 23x48 + ${
-              CLADDING_PROFILES.find((p) => p.id === config.claddingProfile)?.label ??
-              (config.claddingType === 'horizontal' ? 'liggende kledning' : 'stående kledning')
-            }`,
-            `${config.claddingWidthMm} mm`,
+            308,
+            CLADDING_PROFILES.find((p) => p.id === config.claddingProfile)?.label ??
+              (config.claddingType === 'horizontal' ? 'Liggende kledning' : 'Stående kledning'),
+            `19x${config.claddingWidthMm} mm`,
           )}
-          {callout(wallInnerX + 35, wallTopY - 14 - rafterH - 9, 540, 155, 'Sløyfer 23x48 + taklekter 30x48')}
         </g>
       )}
 

@@ -5,6 +5,7 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   gulv: true,
   reisverk: true,
   vindsperre: true,
+  lekting: true,
   kledning: true,
   detaljer: true,
 };
