@@ -13,7 +13,9 @@ import {
   Opening,
   OpeningType,
   RafterDim,
+  RidgeBeamExtension,
   RoofingMaterial,
+  RoofStructureType,
   RoofType,
   StudDim,
   WallSide,
@@ -73,7 +75,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     dimensions: true,
     foundation: false,
     walls: true,
-    roof: false,
+    roof: true,
     openings: false,
     layers: true,
   });
@@ -475,10 +477,42 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         <SectionHeader
           id="roof"
           title="04. Takkonstruksjon"
-          summary={`${config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} ${config.roofAngleDeg}° · ${config.eaveEnclosure === 'open' ? 'Åpen takfot' : 'Innkledd takfot'}`}
+          summary={`${config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} ${config.roofAngleDeg}° · ${
+            (config.roofStructureType ?? 'taksperrer') === 'takstoler' ? 'Takstoler' : 'Taksperrer'
+          }`}
         />
         {openSections.roof && (
           <div className="px-4 pb-4 pt-1 space-y-3.5">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700">Takkonstruksjon</label>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-zinc-100 p-1">
+                {(
+                  [
+                    { id: 'taksperrer', label: 'Taksperrer' },
+                    { id: 'takstoler', label: 'Takstoler' },
+                  ] as Array<{ id: RoofStructureType; label: string }>
+                ).map((opt) => {
+                  const active = (config.roofStructureType ?? 'taksperrer') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig((p) => ({ ...p, roofStructureType: opt.id }))
+                      }
+                      className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-white text-zinc-950 shadow-xs'
+                          : 'text-zinc-600 hover:text-zinc-950'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-zinc-700">Takform</label>
@@ -505,7 +539,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-zinc-700">Taksperrer</label>
+                <label className="block text-xs font-medium text-zinc-700">
+                  {(config.roofStructureType ?? 'taksperrer') === 'takstoler'
+                    ? 'Overgurt (takstol)'
+                    : 'Taksperrer'}
+                </label>
                 <select
                   value={config.rafterDim}
                   onChange={(e) =>
@@ -519,6 +557,63 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </select>
               </div>
             </div>
+
+            {(config.roofStructureType ?? 'taksperrer') === 'taksperrer' &&
+              config.roofType === 'saltak' && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-zinc-700">
+                    Mønedrager (bæring i møne)
+                  </label>
+                  <div className="space-y-1.5">
+                    {(
+                      [
+                        {
+                          id: 'wall',
+                          label: 'Stopper i gavlvegg',
+                          description: 'Mønedrager hviler i gavlvegg; utstikk bæres av stikksperrer',
+                        },
+                        {
+                          id: 'overhang',
+                          label: 'Går gjennom gavlvegg og bærer utstikket',
+                          description: 'Dobbel 2×48×223 mønedrager fortsetter ut under gavlutstikket',
+                        },
+                      ] as Array<{ id: RidgeBeamExtension; label: string; description: string }>
+                    ).map((opt) => {
+                      const selected = (config.ridgeBeamExtension ?? 'wall') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeConfig((p) => ({ ...p, ridgeBeamExtension: opt.id }))
+                          }
+                          className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors ${
+                            selected
+                              ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
+                              : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-zinc-800'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold">{opt.label}</span>
+                            {selected && (
+                              <span className="h-2 w-2 rounded-full bg-blue-700 shrink-0" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5">{opt.description}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+            {(config.roofStructureType ?? 'taksperrer') === 'takstoler' && (
+              <p className="text-[11px] text-zinc-500 leading-relaxed rounded-lg bg-zinc-50 border border-zinc-200 px-2.5 py-2">
+                {config.roofType === 'saltak'
+                  ? 'Selvbærende W-takstoler (CC 600 mm) med overgurt, undergurt og fagverk — ingen mønedrager nødvendig.'
+                  : 'Selvbærende pulttakstoler (CC 600 mm) med flat undergurt og fagverk.'}
+              </p>
+            )}
 
             <SliderField
               label="Takvinkel"
@@ -770,7 +865,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 {
                   key: 'reisverk',
                   label: 'Reisverk',
-                  sub: 'Stenderverk CC 600 og taksperrer',
+                  sub: 'Stenderverk CC 600 og takkonstruksjon',
                 },
                 {
                   key: 'vindsperre',

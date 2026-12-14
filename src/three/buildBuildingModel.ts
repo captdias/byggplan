@@ -234,6 +234,11 @@ export function buildBuildingModel(
   const tanA = Math.tan(slopeAngle);
   const vRafter = rafterH / cosA;
   const isEnclosedEaves = Boolean(config.eaveEnclosure && config.eaveEnclosure !== 'open');
+  const roofStructureType = config.roofStructureType ?? 'taksperrer';
+  const ridgeBeamExtension = config.ridgeBeamExtension ?? 'wall';
+  const isTakstoler = roofStructureType === 'takstoler';
+  const isRidgeThroughGable = !isTakstoler && config.roofType === 'saltak' && ridgeBeamExtension === 'overhang';
+  const trussChordH = Math.min(0.098, vRafter * 0.72);
 
   const registerPart = (
     object: THREE.Object3D,
@@ -477,10 +482,20 @@ export function buildBuildingModel(
 
     // Extra height for Pulttak south wall or Gable triangular studs
     if (isGable && ridgeExtraM > 0.02) {
+      const gStudBaseY = isTakstoler ? wallH + trussChordH : wallH;
+      const ridgeSeatLocalY =
+        isRidgeThroughGable
+          ? Math.min(wallH + ridgeExtraM - 0.08, wallH + ridgeExtraM + vRafter - 0.048 * tanA - 0.223)
+          : wallH + ridgeExtraM + vRafter - 0.024 * tanA - 0.198;
+      const ridgeHalfWLocal = isRidgeThroughGable ? 0.048 : 0.024;
       const gableTopYAt = (xPos: number) => {
         const tClamped = Math.max(0, Math.min(1, xPos / wallLenM));
         if (config.roofType === 'saltak') {
-          return wallH + ridgeExtraM * (1 - Math.abs(tClamped - 0.5) * 2);
+          const slopeY = wallH + ridgeExtraM * (1 - Math.abs(tClamped - 0.5) * 2);
+          if (!isTakstoler && Math.abs(xPos - wallLenM / 2) <= ridgeHalfWLocal + 0.002) {
+            return Math.min(slopeY, ridgeSeatLocalY);
+          }
+          return slopeY;
         }
         // East: left (t=0) is South (high), right (t=1) is North (low)
         // West: left (t=0) is North (low), right (t=1) is South (high)
@@ -494,13 +509,16 @@ export function buildBuildingModel(
         const yL = gableTopYAt(xL);
         const yR = gableTopYAt(xR);
         const peakPt =
-          config.roofType === 'saltak' && xL < wallLenM / 2 && xR > wallLenM / 2
+          config.roofType === 'saltak' &&
+          isTakstoler &&
+          xL < wallLenM / 2 &&
+          xR > wallLenM / 2
             ? { x: wallLenM / 2, y: wallH + ridgeExtraM }
             : null;
         const gStud = createVerticalBoardMesh(
           xL,
           xR,
-          wallH,
+          gStudBaseY,
           yL,
           yR,
           studDepthM,
@@ -1180,55 +1198,176 @@ export function buildBuildingModel(
   const vLektClear = lektH / cosA;
   const vCover = roofCoverThick / cosA;
 
+  const addZYStrut = (
+    group: THREE.Group,
+    z1: number,
+    y1: number,
+    z2: number,
+    y2: number,
+    widthZY: number,
+    thickX: number,
+    xPos: number,
+    mat: THREE.Material,
+  ) => {
+    const dz = z2 - z1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dz, dy);
+    if (len < 0.02) return;
+    const nz = (-dy / len) * (widthZY / 2);
+    const ny = (dz / len) * (widthZY / 2);
+    group.add(
+      createZYExtrudedMesh(
+        [
+          [z1 - nz, y1 - ny],
+          [z1 + nz, y1 + ny],
+          [z2 + nz, y2 + ny],
+          [z2 - nz, y2 - ny],
+        ],
+        thickX,
+        xPos,
+        mat,
+      ),
+    );
+  };
+
+  const addGableOutriggers = (
+    yUnderAtZ: (zVal: number) => number,
+    zList: number[],
+    dirList: Array<1 | -1>,
+  ) => {
+    if (gableOverhangM < 0.08) return;
+    const xInnerAnchor =
+      rafterXs.length >= 3 ? Math.abs(rafterXs[1]) : Math.max(0, lengthM / 2 - 0.6);
+    const xOuterEnd = totalRoofLenM / 2 - 0.048;
+    const outriggerLen = xOuterEnd + xInnerAnchor;
+    const spanOut = xOuterEnd - xInnerAnchor;
+    if (spanOut <= 0.02 && outriggerLen <= 0.02) return;
+    const outLen = Math.max(0.25, xOuterEnd - Math.min(xInnerAnchor, lengthM / 2 - 0.45));
+    const outCenterAbs = (xOuterEnd + (xOuterEnd - outLen)) / 2;
+    for (const sideSign of [-1, 1] as const) {
+      for (let i = 0; i < zList.length; i++) {
+        const zSigned = zList[i];
+        const dir = dirList[i];
+        const out = createBoxMesh(outLen, 0.098, 0.048, materials.spruceWood, geometries);
+        out.position.set(
+          sideSign * outCenterAbs,
+          yUnderAtZ(zSigned) + vRafter - 0.049 * cosA,
+          zSigned - dir * 0.049 * sinA,
+        );
+        out.rotation.x = dir * slopeAngle;
+        roofFrameGroup.add(out);
+      }
+    }
+  };
+
   if (config.roofType === 'saltak') {
     const pivotY = wallTopY + ridgeExtraM;
     const zEave = widthM / 2 + eaveOverhangM;
-    const ridgeHalfW = 0.024;
+    const ridgeHalfW = isTakstoler ? 0 : isRidgeThroughGable ? 0.048 : 0.024;
 
     const yBot = (zAbs: number) => pivotY - zAbs * tanA;
 
-    // 1. Mønedrager (ridge beam 48x198 spanning between gable walls, flush with rafter top)
-    const ridgeTopPeak = pivotY + vRafter;
-    const ridgeTopEdge = ridgeTopPeak - ridgeHalfW * tanA;
-    const ridgeBottom = ridgeTopEdge - 0.198;
-    const ridgeBeam = createZYExtrudedMesh(
-      [
-        [-ridgeHalfW, ridgeBottom],
-        [ridgeHalfW, ridgeBottom],
-        [ridgeHalfW, ridgeTopEdge],
-        [0, ridgeTopPeak],
-        [-ridgeHalfW, ridgeTopEdge],
-      ],
-      lengthM,
-      0,
-      materials.spruceWood,
-    );
-    roofFrameGroup.add(ridgeBeam);
+    if (isTakstoler) {
+      // 1. Takstoler (prefabrikkerte W-takstoler CC 600: overgurt, undergurt og gitterstaver)
+      const yChordBot = wallTopY;
+      const yChordTop = wallTopY + trussChordH;
+      const yChordMid = wallTopY + trussChordH * 0.55;
+      const yTopMid = (zAbs: number) => yBot(zAbs) + vRafter * 0.45;
+      const zBotNode = widthM * 0.17;
+      const zTopOuter = widthM * 0.27;
 
-    // 2. Hanebjelker (collar ties on interior rafters, bevel-cut to engage both rafters cleanly)
-    if (ridgeExtraM >= 0.22 && tanA > 0.01) {
-      const tieH = Math.min(0.148, ridgeExtraM * 0.42);
-      const yTieBot = wallTopY + ridgeExtraM * 0.38;
-      const yTieTop = yTieBot + tieH;
-      const zTieBot = Math.min(widthM / 2 - 0.05, (pivotY + vRafter * 0.55 - yTieBot) / tanA);
-      const zTieTop = Math.max(0.04, (pivotY + vRafter * 0.55 - yTieTop) / tanA);
-      if (zTieBot > zTieTop + 0.05) {
-        for (const rx of rafterXs) {
-          if (Math.abs(rx) >= lengthM / 2 - 0.06) continue;
-          roofFrameGroup.add(
-            createZYExtrudedMesh(
-              [
-                [-zTieBot, yTieBot],
-                [zTieBot, yTieBot],
-                [zTieTop, yTieTop],
-                [-zTieTop, yTieTop],
-              ],
-              0.046,
-              rx,
-              materials.spruceWood,
-            ),
-          );
+      for (const rx of rafterXs) {
+        const isInterior = Math.abs(rx) < lengthM / 2 - 0.06;
+        // Undergurt (horisontal bindbjelke på toppsvill)
+        roofFrameGroup.add(
+          createZYExtrudedMesh(
+            [
+              [-widthM / 2, yChordBot],
+              [widthM / 2, yChordBot],
+              [widthM / 2, Math.min(yChordTop, yBot(widthM / 2) + vRafter - 0.005)],
+              [widthM / 2 - 0.06, yChordTop],
+              [-widthM / 2 + 0.06, yChordTop],
+              [-widthM / 2, Math.min(yChordTop, yBot(widthM / 2) + vRafter - 0.005)],
+            ],
+            0.048,
+            rx,
+            materials.spruceWood,
+          ),
+        );
+
+        // Fagverk på innvendige takstoler (W-gitter eller enkel midtstav ved lav takvinkel)
+        if (isInterior && ridgeExtraM >= 0.22) {
+          if (yTopMid(zTopOuter) > yChordMid + 0.07 && ridgeExtraM >= 0.34) {
+            addZYStrut(roofFrameGroup, -zTopOuter, yTopMid(zTopOuter), -zBotNode, yChordMid, 0.072, 0.044, rx, materials.spruceWood);
+            addZYStrut(roofFrameGroup, -zBotNode, yChordMid, 0, yTopMid(0), 0.072, 0.044, rx, materials.spruceWood);
+            addZYStrut(roofFrameGroup, 0, yTopMid(0), zBotNode, yChordMid, 0.072, 0.044, rx, materials.spruceWood);
+            addZYStrut(roofFrameGroup, zBotNode, yChordMid, zTopOuter, yTopMid(zTopOuter), 0.072, 0.044, rx, materials.spruceWood);
+          } else {
+            addZYStrut(roofFrameGroup, 0, yChordMid, 0, yTopMid(0), 0.072, 0.044, rx, materials.spruceWood);
+            addZYStrut(roofFrameGroup, -widthM * 0.22, yChordMid, 0, yTopMid(0), 0.068, 0.044, rx, materials.spruceWood);
+            addZYStrut(roofFrameGroup, widthM * 0.22, yChordMid, 0, yTopMid(0), 0.068, 0.044, rx, materials.spruceWood);
+          }
         }
+      }
+
+      // Utstikkssperrer (stikksperrer + gavlutstikks-sperre) for takstoler
+      const outZ = [widthM * 0.14, widthM * 0.34, -widthM * 0.14, -widthM * 0.34];
+      const outDir: Array<1 | -1> = [1, 1, -1, -1];
+      addGableOutriggers((z) => yBot(Math.abs(z)), outZ, outDir);
+    } else {
+      // 1. Mønedrager (stopper i gavlvegg eller går gjennom og bærer gavlutstikk)
+      const ridgeTopPeak = pivotY + vRafter;
+      const ridgeTopEdge = ridgeTopPeak - ridgeHalfW * tanA;
+      const ridgeBottom = isRidgeThroughGable
+        ? Math.min(pivotY - 0.08, ridgeTopEdge - 0.223)
+        : ridgeTopEdge - 0.198;
+      const ridgeLen = isRidgeThroughGable ? totalRoofLenM - 0.002 : lengthM;
+      const ridgeBeam = createZYExtrudedMesh(
+        [
+          [-ridgeHalfW, ridgeBottom],
+          [ridgeHalfW, ridgeBottom],
+          [ridgeHalfW, ridgeTopEdge],
+          [0, ridgeTopPeak],
+          [-ridgeHalfW, ridgeTopEdge],
+        ],
+        ridgeLen,
+        0,
+        materials.spruceWood,
+      );
+      roofFrameGroup.add(ridgeBeam);
+
+      // 2. Hanebjelker (collar ties on interior rafters, bevel-cut to engage both rafters cleanly)
+      if (ridgeExtraM >= 0.22 && tanA > 0.01) {
+        const tieH = Math.min(0.148, ridgeExtraM * 0.42);
+        const yTieBot = wallTopY + ridgeExtraM * 0.38;
+        const yTieTop = Math.min(yTieBot + tieH, ridgeBottom - 0.02);
+        const zTieBot = Math.min(widthM / 2 - 0.05, (pivotY + vRafter * 0.55 - yTieBot) / tanA);
+        const zTieTop = Math.max(0.04, (pivotY + vRafter * 0.55 - yTieTop) / tanA);
+        if (yTieTop > yTieBot + 0.05 && zTieBot > zTieTop + 0.05) {
+          for (const rx of rafterXs) {
+            if (Math.abs(rx) >= lengthM / 2 - 0.06) continue;
+            roofFrameGroup.add(
+              createZYExtrudedMesh(
+                [
+                  [-zTieBot, yTieBot],
+                  [zTieBot, yTieBot],
+                  [zTieTop, yTieTop],
+                  [-zTieTop, yTieTop],
+                ],
+                0.046,
+                rx,
+                materials.spruceWood,
+              ),
+            );
+          }
+        }
+      }
+
+      // Utstikkssperrer når mønedrager stopper i gavlvegg
+      if (!isRidgeThroughGable) {
+        const outZ = [widthM * 0.14, widthM * 0.34, -widthM * 0.14, -widthM * 0.34];
+        const outDir: Array<1 | -1> = [1, 1, -1, -1];
+        addGableOutriggers((z) => yBot(Math.abs(z)), outZ, outDir);
       }
     }
 
@@ -1237,7 +1376,7 @@ export function buildBuildingModel(
       const zIn = dir * ridgeHalfW;
       const zOut = dir * zEave;
 
-      // Taksperrer (plumb-cut at ridge beam face & at eave)
+      // Taksperrer / Overgurter (plumb-cut at ridge & eave)
       const rafterPts: Array<[number, number]> = [
         [zIn, yBot(ridgeHalfW)],
         [zOut, yBot(zEave)],
@@ -1247,6 +1386,22 @@ export function buildBuildingModel(
       rafterXs.forEach((rx) => {
         roofFrameGroup.add(createZYExtrudedMesh(rafterPts, 0.048, rx, materials.spruceWood));
       });
+
+      // Gavlutstikks-sperre ved ytterkant gavl
+      if (gableOverhangM >= 0.08) {
+        const bargeH = isRidgeThroughGable ? vRafter : Math.min(vRafter, 0.098 / cosA);
+        const bargePts: Array<[number, number]> = [
+          [zIn, yBot(ridgeHalfW) + vRafter - bargeH],
+          [zOut, yBot(zEave) + vRafter - bargeH],
+          [zOut, yBot(zEave) + vRafter],
+          [zIn, yBot(ridgeHalfW) + vRafter],
+        ];
+        for (const sideSign of [-1, 1] as const) {
+          roofFrameGroup.add(
+            createZYExtrudedMesh(bargePts, 0.048, sideSign * (totalRoofLenM / 2 - 0.024), materials.spruceWood),
+          );
+        }
+      }
 
       // Undertak (18 mm rupanel, seamless from z = 0)
       const underBase0 = yBot(0) + vRafter;
@@ -1418,7 +1573,9 @@ export function buildBuildingModel(
         roofFinishGroup.add(israft);
 
         if (overhangSpanX > 0.01) {
-          const ohBot = yBot(zEave) + vRafter - 0.022;
+          const ohBot = isRidgeThroughGable
+            ? israftBot
+            : Math.min(yBot(zEave) + vRafter - 0.022, yBot(zEave) + vRafter - Math.min(vRafter, 0.098 / cosA));
           const ohH = Math.max(0.04, israftTop - ohBot);
           for (const sideSign of [-1, 1] as const) {
             const ohIsraft = createBoxMesh(overhangSpanX, ohH, 0.022, materials.trimWhite, geometries);
@@ -1439,10 +1596,16 @@ export function buildBuildingModel(
 
       // Dobbelt sett vindskier + vannbord på begge gavler
       const zVindOut = dir * (zEave + 0.035);
-      const innerVindBot0 = isEnclosedEaves ? yBot(0) - vSoffit : coverBase0 - 0.14;
+      const innerVindBot0 = isEnclosedEaves
+        ? yBot(0) - vSoffit
+        : isRidgeThroughGable
+          ? Math.min(coverBase0 - 0.14, yBot(0) - 0.002)
+          : coverBase0 - 0.14;
       const innerVindBotE = isEnclosedEaves
         ? yBot(zEave + 0.035) - vSoffit
-        : yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear - 0.14;
+        : isRidgeThroughGable
+          ? Math.min(yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear - 0.14, yBot(zEave + 0.035) - 0.002)
+          : yBot(zEave + 0.035) + vRafter + vUnder + vPapp + vSloyfe + vLektClear - 0.14;
       for (const sideSign of [-1, 1] as const) {
         const gx = sideSign * (totalRoofLenM / 2);
         // Inner vindski (reaches down to soffit underside when enclosed)
@@ -1516,7 +1679,7 @@ export function buildBuildingModel(
     const zLow = -(widthM / 2 + eaveOverhangM);
     const yBotPult = (z: number) => wallTopY + (z + widthM / 2) * tanA;
 
-    // Rafters spanning zLow to zHigh with vertical plumb cuts
+    // Rafters / Takstoler spanning zLow to zHigh with vertical plumb cuts
     const pultRafterPts: Array<[number, number]> = [
       [zLow, yBotPult(zLow)],
       [zHigh, yBotPult(zHigh)],
@@ -1525,7 +1688,65 @@ export function buildBuildingModel(
     ];
     rafterXs.forEach((rx) => {
       roofFrameGroup.add(createZYExtrudedMesh(pultRafterPts, 0.048, rx, materials.spruceWood));
+      if (isTakstoler) {
+        const yChordBot = wallTopY;
+        const yChordTop = wallTopY + trussChordH;
+        const yChordMid = wallTopY + trussChordH * 0.55;
+        const yTopMidP = (zVal: number) => yBotPult(zVal) + vRafter * 0.45;
+        // Undergurt (horisontal bindbjelke)
+        roofFrameGroup.add(
+          createZYExtrudedMesh(
+            [
+              [-widthM / 2, yChordBot],
+              [widthM / 2, yChordBot],
+              [widthM / 2, yChordTop],
+              [-widthM / 2 + 0.05, yChordTop],
+              [-widthM / 2, Math.min(yChordTop, yBotPult(-widthM / 2) + vRafter - 0.005)],
+            ],
+            0.048,
+            rx,
+            materials.spruceWood,
+          ),
+        );
+        // Fagverk på innvendige pulttakstoler
+        if (Math.abs(rx) < lengthM / 2 - 0.06 && ridgeExtraM >= 0.2) {
+          const zNodes = [-widthM * 0.18, 0, widthM * 0.18, widthM * 0.36, widthM / 2 - 0.036];
+          for (const zn of zNodes) {
+            if (yTopMidP(zn) > yChordMid + 0.05) {
+              addZYStrut(roofFrameGroup, zn, yChordMid, zn, yTopMidP(zn), 0.064, 0.044, rx, materials.spruceWood);
+            }
+          }
+          for (let k = 0; k < zNodes.length - 1; k++) {
+            const za = zNodes[k];
+            const zb = zNodes[k + 1];
+            if (yTopMidP(zb) > yChordMid + 0.06) {
+              addZYStrut(roofFrameGroup, za, yChordMid, zb, yTopMidP(zb), 0.064, 0.044, rx, materials.spruceWood);
+            }
+          }
+        }
+      }
     });
+
+    // Utstikkssperrer (stikksperrer + ytterkantsperre) for pulttak
+    if (gableOverhangM >= 0.08) {
+      const bargeH = Math.min(vRafter, 0.098 / cosA);
+      const bargePts: Array<[number, number]> = [
+        [zLow, yBotPult(zLow) + vRafter - bargeH],
+        [zHigh, yBotPult(zHigh) + vRafter - bargeH],
+        [zHigh, yBotPult(zHigh) + vRafter],
+        [zLow, yBotPult(zLow) + vRafter],
+      ];
+      for (const sideSign of [-1, 1] as const) {
+        roofFrameGroup.add(
+          createZYExtrudedMesh(bargePts, 0.048, sideSign * (totalRoofLenM / 2 - 0.024), materials.spruceWood),
+        );
+      }
+      addGableOutriggers(
+        yBotPult,
+        [-widthM * 0.28, 0, widthM * 0.28],
+        [-1, -1, -1],
+      );
+    }
 
     // Undertak + Papp
     roofUnderGroup.add(
@@ -1702,8 +1923,9 @@ export function buildBuildingModel(
       roofFinishGroup.add(lowIsraft, highIsraft);
 
       if (overhangSpanX > 0.01) {
-        const lowOhBot = yBotPult(zLow) + vRafter - 0.022;
-        const highOhBot = yBotPult(zHigh) + vRafter - 0.022;
+        const bargeH = Math.min(vRafter, 0.098 / cosA);
+        const lowOhBot = yBotPult(zLow) + vRafter - Math.max(0.022, bargeH);
+        const highOhBot = yBotPult(zHigh) + vRafter - Math.max(0.022, bargeH);
         for (const sideSign of [-1, 1] as const) {
           const cx = sideSign * (xWallEnd + overhangSpanX / 2);
           const lowOh = createBoxMesh(

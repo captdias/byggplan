@@ -13,6 +13,8 @@ export type CladdingProfile =
   | 'funkis_liggende';
 export type CladdingWidthMm = 98 | 123 | 148 | 173 | 198;
 export type RoofType = 'saltak' | 'pulttak';
+export type RoofStructureType = 'taksperrer' | 'takstoler';
+export type RidgeBeamExtension = 'wall' | 'overhang';
 export type RafterDim = '48x148' | '48x198' | '48x223';
 export type RoofingMaterial = 'takstein' | 'shingel' | 'metallplater';
 export type EaveEnclosure = 'open' | 'closed_white' | 'closed_cladding';
@@ -61,6 +63,8 @@ export interface BuildingConfig {
 
   // Tak
   roofType: RoofType;
+  roofStructureType: RoofStructureType;
+  ridgeBeamExtension: RidgeBeamExtension;
   roofAngleDeg: number;
   gableOverhangMm: number;
   eaveOverhangMm: number;

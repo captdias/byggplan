@@ -235,6 +235,8 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     claddingProfile,
     claddingWidthMm,
     roofType,
+    roofStructureType = 'taksperrer',
+    ridgeBeamExtension = 'wall',
     roofAngleDeg,
     gableOverhangMm,
     eaveOverhangMm,
@@ -555,60 +557,152 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     });
   }
 
-  // 3. Tak: Taksperrer, mønedrager, hanebjelker, utstikkssperrer
-  const rafterQty = roofType === 'saltak' ? rafterXPositionsMm.length * 2 : rafterXPositionsMm.length;
-  cutList.push({
-    id: 'cut-rafters',
-    category: 'Tak',
-    dimension: rafterDim,
-    description: roofType === 'saltak' ? 'Taksperrer saltak (CC 600 mm)' : 'Taksperrer pulttak (CC 600 mm)',
-    lengthMm: rafterLengthMm,
-    quantity: rafterQty,
-    totalLinearMeters: (rafterLengthMm * rafterQty) / 1000,
-    note: `Takfall ${roofAngleDeg}°, inkl. utstikk og raftekutt`,
-  });
-
-  if (roofType === 'saltak') {
+  // 3. Tak: Takstoler eller Taksperrer + mønedrager, hanebjelker, utstikkssperrer
+  if (roofStructureType === 'takstoler') {
+    const trussSpanMm = widthMm + eaveOverhangMm * 2;
     cutList.push({
-      id: 'cut-ridge-beam',
+      id: 'cut-takstoler',
       category: 'Tak',
-      dimension: '48x198',
-      description: 'Mønedrager (bæring i møne)',
-      lengthMm: totalRoofLengthMm,
-      quantity: 1,
-      totalLinearMeters: totalRoofLengthMm / 1000,
+      dimension: `Takstol (${rafterDim})`,
+      description:
+        roofType === 'saltak'
+          ? 'Prefabrikkert W-takstol (CC 600 mm)'
+          : 'Prefabrikkert pulttakstol (CC 600 mm)',
+      lengthMm: trussSpanMm,
+      quantity: rafterXPositionsMm.length,
+      totalLinearMeters: (trussSpanMm * rafterXPositionsMm.length) / 1000,
+      note: `Selvbærende fagverk ${roofAngleDeg}° (overgurt, undergurt og gitterstaver)`,
     });
-    const interiorRafterPairs = rafterXPositionsMm.filter((x) => Math.abs(x) < lengthMm / 2 - 60).length;
-    if (ridgeHeightAboveWallMm >= 220 && tanA > 0.01 && interiorRafterPairs > 0) {
-      const vRafterMm = rafterHeightMm / cosA;
-      const collarSpanHalfMm = Math.min(
-        widthMm / 2 - 50,
-        (ridgeHeightAboveWallMm * 0.62 + vRafterMm * 0.55) / tanA,
-      );
-      const collarLen = Math.max(300, Math.round(collarSpanHalfMm * 2));
+
+    if (gableOverhangMm >= 80) {
+      const outriggerQty = roofType === 'saltak' ? 8 : 6;
+      const bargeQty = roofType === 'saltak' ? 4 : 2;
       cutList.push({
-        id: 'cut-hanebjelke',
+        id: 'cut-gable-outriggers',
         category: 'Tak',
-        dimension: '48x148',
-        description: 'Hanebjelke / strekkbjelke på innvendige sperrepar',
-        lengthMm: collarLen,
-        quantity: interiorRafterPairs,
-        totalLinearMeters: (collarLen * interiorRafterPairs) / 1000,
+        dimension: '48x98',
+        description: 'Utstikksbjelker / stikksperrer (bærer gavlutstikk)',
+        lengthMm: gableOverhangMm + 600,
+        quantity: outriggerQty,
+        totalLinearMeters: ((gableOverhangMm + 600) * outriggerQty) / 1000,
+      });
+      cutList.push({
+        id: 'cut-gable-barge',
+        category: 'Tak',
+        dimension: '48x98',
+        description: 'Gavlutstikks-sperre (ytterkant utstikk)',
+        lengthMm: rafterLengthMm,
+        quantity: bargeQty,
+        totalLinearMeters: (rafterLengthMm * bargeQty) / 1000,
+      });
+    }
+  } else {
+    const rafterQty = roofType === 'saltak' ? rafterXPositionsMm.length * 2 : rafterXPositionsMm.length;
+    cutList.push({
+      id: 'cut-rafters',
+      category: 'Tak',
+      dimension: rafterDim,
+      description: roofType === 'saltak' ? 'Taksperrer saltak (CC 600 mm)' : 'Taksperrer pulttak (CC 600 mm)',
+      lengthMm: rafterLengthMm,
+      quantity: rafterQty,
+      totalLinearMeters: (rafterLengthMm * rafterQty) / 1000,
+      note: `Takfall ${roofAngleDeg}°, inkl. utstikk og raftekutt`,
+    });
+
+    if (roofType === 'saltak') {
+      if (ridgeBeamExtension === 'overhang') {
+        cutList.push({
+          id: 'cut-ridge-beam',
+          category: 'Tak',
+          dimension: '48x223',
+          description: 'Mønedrager (dobbel 2×48×223 gjennom gavl til utstikk)',
+          lengthMm: totalRoofLengthMm,
+          quantity: 2,
+          totalLinearMeters: (totalRoofLengthMm * 2) / 1000,
+          note: 'Går gjennom gavlvegger og bærer gavlutstikk',
+        });
+        if (gableOverhangMm >= 80) {
+          cutList.push({
+            id: 'cut-gable-barge',
+            category: 'Tak',
+            dimension: rafterDim,
+            description: 'Endesperre på gavlutstikk (bæres av mønedrager)',
+            lengthMm: rafterLengthMm,
+            quantity: 4,
+            totalLinearMeters: (rafterLengthMm * 4) / 1000,
+          });
+        }
+      } else {
+        cutList.push({
+          id: 'cut-ridge-beam',
+          category: 'Tak',
+          dimension: '48x198',
+          description: 'Mønedrager (bæring i møne, stopper i gavlvegg)',
+          lengthMm: lengthMm,
+          quantity: 1,
+          totalLinearMeters: lengthMm / 1000,
+        });
+        if (gableOverhangMm >= 80) {
+          cutList.push({
+            id: 'cut-gable-outriggers',
+            category: 'Tak',
+            dimension: '48x98',
+            description: 'Utstikksbjelker / stikksperrer (bærer gavlutstikk)',
+            lengthMm: gableOverhangMm + 600,
+            quantity: 8,
+            totalLinearMeters: ((gableOverhangMm + 600) * 8) / 1000,
+          });
+          cutList.push({
+            id: 'cut-gable-barge',
+            category: 'Tak',
+            dimension: '48x98',
+            description: 'Gavlutstikks-sperre (ytterkant utstikk)',
+            lengthMm: rafterLengthMm,
+            quantity: 4,
+            totalLinearMeters: (rafterLengthMm * 4) / 1000,
+          });
+        }
+      }
+
+      const interiorRafterPairs = rafterXPositionsMm.filter((x) => Math.abs(x) < lengthMm / 2 - 60).length;
+      if (ridgeHeightAboveWallMm >= 220 && tanA > 0.01 && interiorRafterPairs > 0) {
+        const vRafterMm = rafterHeightMm / cosA;
+        const collarSpanHalfMm = Math.min(
+          widthMm / 2 - 50,
+          (ridgeHeightAboveWallMm * 0.62 + vRafterMm * 0.55) / tanA,
+        );
+        const collarLen = Math.max(300, Math.round(collarSpanHalfMm * 2));
+        cutList.push({
+          id: 'cut-hanebjelke',
+          category: 'Tak',
+          dimension: '48x148',
+          description: 'Hanebjelke / strekkbjelke på innvendige sperrepar',
+          lengthMm: collarLen,
+          quantity: interiorRafterPairs,
+          totalLinearMeters: (collarLen * interiorRafterPairs) / 1000,
+        });
+      }
+    } else if (gableOverhangMm >= 80) {
+      cutList.push({
+        id: 'cut-gable-outriggers',
+        category: 'Tak',
+        dimension: '48x98',
+        description: 'Utstikksbjelker / stikksperrer (bærer gavlutstikk)',
+        lengthMm: gableOverhangMm + 600,
+        quantity: 6,
+        totalLinearMeters: ((gableOverhangMm + 600) * 6) / 1000,
+      });
+      cutList.push({
+        id: 'cut-gable-barge',
+        category: 'Tak',
+        dimension: '48x98',
+        description: 'Gavlutstikks-sperre (ytterkant utstikk)',
+        lengthMm: rafterLengthMm,
+        quantity: 2,
+        totalLinearMeters: (rafterLengthMm * 2) / 1000,
       });
     }
   }
-
-  // Gable overhang outriggers (stikksperrer/kubbing)
-  const outriggerQty = 4 * 2;
-  cutList.push({
-    id: 'cut-gable-outriggers',
-    category: 'Tak',
-    dimension: '48x148',
-    description: 'Utstikksbjelker / gavlutstikk',
-    lengthMm: gableOverhangMm + 600,
-    quantity: outriggerQty,
-    totalLinearMeters: ((gableOverhangMm + 600) * outriggerQty) / 1000,
-  });
 
   // 4. Kledning, lekter, vindskier, israft
   const wallPerimeterM = (lengthMm * 2 + widthMm * 2) / 1000;
@@ -829,13 +923,29 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     materials.push({
       id: 'mat-48x223',
       group: 'Konstruksjonsvirke',
-      name: 'Konstruksjonsvirke C24 Taksperrer',
+      name: 'Konstruksjonsvirke C24 (223 mm)',
       dimension: '48x223 mm',
       unit: 'lm',
       netQuantity: Math.round(lm48x223 * 10) / 10,
       wasteFactor: 0.1,
       grossQuantity: Math.ceil(lm48x223 * 1.1),
       defaultUnitPriceNok: 112,
+    });
+  }
+  if (roofStructureType === 'takstoler') {
+    materials.push({
+      id: 'mat-takstoler',
+      group: 'Konstruksjonsvirke',
+      name:
+        roofType === 'saltak'
+          ? 'Prefabrikkerte takstoler (W-takstol)'
+          : 'Prefabrikkerte pulttakstoler (fagverk)',
+      dimension: `Spenn ${widthMm} mm · ${roofAngleDeg}°`,
+      unit: 'stk',
+      netQuantity: rafterXPositionsMm.length,
+      wasteFactor: 0,
+      grossQuantity: rafterXPositionsMm.length,
+      defaultUnitPriceNok: Math.round(980 + (widthMm / 1000) * 340 + (roofType === 'saltak' ? 220 : 120)),
     });
   }
 

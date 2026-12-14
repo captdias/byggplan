@@ -909,24 +909,36 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
     const secWallX1 = secCx + secWallSpan / 2;
     const secEaveDrop = secEave * Math.tan(geometry.roofSlopeAngleRad);
 
-    const rafterCountTotal =
-      config.roofType === 'saltak'
-        ? geometry.rafterXPositionsMm.length * 2
+    const isTakstoler = (config.roofStructureType ?? 'taksperrer') === 'takstoler';
+    const isRidgeThroughGable =
+      !isTakstoler &&
+      config.roofType === 'saltak' &&
+      (config.ridgeBeamExtension ?? 'wall') === 'overhang';
+
+    const rafterCountTotal = isTakstoler
+      ? geometry.rafterXPositionsMm.length
+      : config.roofType === 'saltak'
+        ? geometry.rafterXPositionsMm.length * 2 + (isRidgeThroughGable && config.gableOverhangMm >= 80 ? 4 : 0)
         : geometry.rafterXPositionsMm.length;
 
     return (
       <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
         <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
         <text x={24} y={28} fontSize={14} fontWeight={700} fill="#18181B">
-          TAKKONSTRUKSJON — TAKBJELKER &amp; SPERREPLAN
+          {isTakstoler
+            ? 'TAKKONSTRUKSJON — TAKSTOLER (FAGVERK)'
+            : 'TAKKONSTRUKSJON — TAKSPERRER & MØNEDRAGER'}
         </text>
         <text x={24} y={45} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
-          {config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} {config.roofAngleDeg}° · Taksperrer: {config.rafterDim} mm CC 600 ({rafterCountTotal} stk) · Kapp-lengde: {geometry.rafterLengthMm} mm
+          {config.roofType === 'saltak' ? 'Saltak' : 'Pulttak'} {config.roofAngleDeg}° ·{' '}
+          {isTakstoler
+            ? `Takstoler CC 600 (${rafterCountTotal} stk)`
+            : `Taksperrer ${config.rafterDim} mm CC 600 (${rafterCountTotal} stk) · Kapp-lengde: ${geometry.rafterLengthMm} mm`}
         </text>
 
         {/* LEFT PANEL: PLAN VIEW */}
         <text x={planCx} y={82} textAnchor="middle" fontSize={11.5} fontWeight={700} fill="#18181B">
-          PLAN — TAKSPERRER &amp; BÆRING
+          {isTakstoler ? 'PLAN — TAKSTOLER & UTSTIKK' : 'PLAN — TAKSPERRER & BÆRING'}
         </text>
 
         {/* Outer roof perimeter */}
@@ -945,18 +957,61 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
         <rect x={bx0} y={by0} width={bLen} height={bWid} fill="none" stroke="#3F3F46" strokeWidth={wallT} strokeOpacity={0.35} />
         <rect x={bx0} y={by0} width={bLen} height={bWid} fill="none" stroke="#3F3F46" strokeWidth={1} />
 
-        {/* Rafters */}
-        {config.roofType === 'saltak' ? (
+        {/* Rafters / Trusses */}
+        {isTakstoler ? (
           <g>
-            {/* Mønedrager along ridge */}
+            {config.roofType === 'saltak' && (
+              <line
+                x1={rx0}
+                y1={planCy}
+                x2={rx0 + rLen}
+                y2={planCy}
+                stroke="#B45309"
+                strokeWidth={1}
+                strokeDasharray="5 3"
+              />
+            )}
+            {geometry.rafterXPositionsMm.map((xMm, idx) => {
+              const rx = planCx + xMm * planScale - rafterT / 2;
+              return (
+                <rect
+                  key={`truss-${idx}`}
+                  x={rx}
+                  y={ry0}
+                  width={rafterT}
+                  height={rWid}
+                  fill="#F5D0A9"
+                  stroke="#78350F"
+                  strokeWidth={0.95}
+                />
+              );
+            })}
+            {config.gableOverhangMm >= 80 && (
+              <g>
+                {/* Outer barge rafters */}
+                <rect x={rx0} y={ry0} width={rafterT * 0.85} height={rWid} fill="#FDE68A" stroke="#78350F" strokeWidth={0.8} />
+                <rect x={rx0 + rLen - rafterT * 0.85} y={ry0} width={rafterT * 0.85} height={rWid} fill="#FDE68A" stroke="#78350F" strokeWidth={0.8} />
+                {/* Outriggers */}
+                {[0.2, 0.38, 0.62, 0.8].map((t, k) => (
+                  <g key={`out-truss-${k}`} stroke="#78350F" strokeWidth={1.3} strokeDasharray="3 2">
+                    <line x1={rx0} y1={by0 + bWid * t} x2={bx0 + bLen * 0.12} y2={by0 + bWid * t} />
+                    <line x1={bx0 + bLen * 0.88} y1={by0 + bWid * t} x2={rx0 + rLen} y2={by0 + bWid * t} />
+                  </g>
+                ))}
+              </g>
+            )}
+          </g>
+        ) : config.roofType === 'saltak' ? (
+          <g>
+            {/* Mønedrager along ridge (stops at wall or goes through to gable overhang) */}
             <rect
-              x={bx0}
-              y={planCy - ridgeH / 2}
-              width={bLen}
-              height={ridgeH}
+              x={isRidgeThroughGable ? rx0 : bx0}
+              y={planCy - (isRidgeThroughGable ? ridgeH * 1.4 : ridgeH) / 2}
+              width={isRidgeThroughGable ? rLen : bLen}
+              height={isRidgeThroughGable ? ridgeH * 1.4 : ridgeH}
               fill="#FDE68A"
               stroke="#B45309"
-              strokeWidth={1.1}
+              strokeWidth={1.2}
             />
             {geometry.rafterXPositionsMm.map((xMm, idx) => {
               const rx = planCx + xMm * planScale - rafterT / 2;
@@ -971,6 +1026,7 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
                     )
                   : 0;
               const collarLenPx = collarSpanMm * planScale;
+              const ridgeW = isRidgeThroughGable ? ridgeH * 1.4 : ridgeH;
               return (
                 <g key={`raf-${idx}`}>
                   {/* North slope rafter */}
@@ -978,7 +1034,7 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
                     x={rx}
                     y={ry0}
                     width={rafterT}
-                    height={planCy - ridgeH / 2 - ry0}
+                    height={planCy - ridgeW / 2 - ry0}
                     fill="#F5D0A9"
                     stroke="#78350F"
                     strokeWidth={0.85}
@@ -986,9 +1042,9 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
                   {/* South slope rafter */}
                   <rect
                     x={rx}
-                    y={planCy + ridgeH / 2}
+                    y={planCy + ridgeW / 2}
                     width={rafterT}
-                    height={ry0 + rWid - (planCy + ridgeH / 2)}
+                    height={ry0 + rWid - (planCy + ridgeW / 2)}
                     fill="#F5D0A9"
                     stroke="#78350F"
                     strokeWidth={0.85}
@@ -1008,6 +1064,43 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
                 </g>
               );
             })}
+            {/* Gable overhang framing */}
+            {config.gableOverhangMm >= 80 &&
+              (isRidgeThroughGable ? (
+                [rx0, rx0 + rLen - rafterT].map((gx, gIdx) => (
+                  <g key={`end-raf-${gIdx}`}>
+                    <rect
+                      x={gx}
+                      y={ry0}
+                      width={rafterT}
+                      height={planCy - (ridgeH * 1.4) / 2 - ry0}
+                      fill="#F5D0A9"
+                      stroke="#78350F"
+                      strokeWidth={0.85}
+                    />
+                    <rect
+                      x={gx}
+                      y={planCy + (ridgeH * 1.4) / 2}
+                      width={rafterT}
+                      height={ry0 + rWid - (planCy + (ridgeH * 1.4) / 2)}
+                      fill="#F5D0A9"
+                      stroke="#78350F"
+                      strokeWidth={0.85}
+                    />
+                  </g>
+                ))
+              ) : (
+                <g>
+                  <rect x={rx0} y={ry0} width={rafterT * 0.85} height={rWid} fill="#FDE68A" stroke="#78350F" strokeWidth={0.8} />
+                  <rect x={rx0 + rLen - rafterT * 0.85} y={ry0} width={rafterT * 0.85} height={rWid} fill="#FDE68A" stroke="#78350F" strokeWidth={0.8} />
+                  {[0.18, 0.36, 0.64, 0.82].map((t, k) => (
+                    <g key={`out-raf-${k}`} stroke="#78350F" strokeWidth={1.3} strokeDasharray="3 2">
+                      <line x1={rx0} y1={by0 + bWid * t} x2={bx0 + bLen * 0.12} y2={by0 + bWid * t} />
+                      <line x1={bx0 + bLen * 0.88} y1={by0 + bWid * t} x2={rx0 + rLen} y2={by0 + bWid * t} />
+                    </g>
+                  ))}
+                </g>
+              ))}
           </g>
         ) : (
           <g>
@@ -1026,6 +1119,18 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
                 />
               );
             })}
+            {config.gableOverhangMm >= 80 && (
+              <g>
+                <rect x={rx0} y={ry0} width={rafterT * 0.85} height={rWid} fill="#FDE68A" stroke="#78350F" strokeWidth={0.8} />
+                <rect x={rx0 + rLen - rafterT * 0.85} y={ry0} width={rafterT * 0.85} height={rWid} fill="#FDE68A" stroke="#78350F" strokeWidth={0.8} />
+                {[0.22, 0.5, 0.78].map((t, k) => (
+                  <g key={`out-pult-${k}`} stroke="#78350F" strokeWidth={1.3} strokeDasharray="3 2">
+                    <line x1={rx0} y1={by0 + bWid * t} x2={bx0 + bLen * 0.12} y2={by0 + bWid * t} />
+                    <line x1={bx0 + bLen * 0.88} y1={by0 + bWid * t} x2={rx0 + rLen} y2={by0 + bWid * t} />
+                  </g>
+                ))}
+              </g>
+            )}
             {/* Slope direction arrow (High South -> Low North) */}
             <g stroke="#1D4ED8" fill="#1D4ED8" strokeWidth={1.4}>
               <line x1={planCx} y1={by0 + bWid * 0.72} x2={planCx} y2={by0 + bWid * 0.28} />
@@ -1091,16 +1196,16 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
           strokeWidth={1.2}
         />
         <text x={767} y={96} textAnchor="middle" fontSize={11.5} fontWeight={700} fill="#18181B">
-          SPERREPROFIL &amp; KAPPMÅL
+          {isTakstoler ? 'TAKSTOLPROFIL & FAGVERK' : 'SPERREPROFIL & KAPPMÅL'}
         </text>
 
         {/* Wall supports in section */}
         <rect x={secWallX0} y={secBaseY} width={10} height={42} fill="#E4E4E0" stroke="#3F3F46" strokeWidth={1} />
         <rect
           x={secWallX1 - 10}
-          y={config.roofType === 'pulttak' ? secBaseY - secRidgeH : secBaseY}
+          y={config.roofType === 'pulttak' && !isTakstoler ? secBaseY - secRidgeH : secBaseY}
           width={10}
-          height={config.roofType === 'pulttak' ? 42 + secRidgeH : 42}
+          height={config.roofType === 'pulttak' && !isTakstoler ? 42 + secRidgeH : 42}
           fill="#E4E4E0"
           stroke="#3F3F46"
           strokeWidth={1}
@@ -1108,56 +1213,81 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
 
         {config.roofType === 'saltak' ? (
           <g>
-            {/* Left rafter */}
+            {/* Left rafter / overgurt */}
             <polygon
               points={`${secWallX0 - secEave},${secBaseY + secEaveDrop} ${secCx},${secBaseY - secRidgeH} ${secCx},${secBaseY - secRidgeH - secRafterH} ${secWallX0 - secEave},${secBaseY + secEaveDrop - secRafterH}`}
               fill="#F5D0A9"
               stroke="#78350F"
               strokeWidth={1.2}
             />
-            {/* Right rafter */}
+            {/* Right rafter / overgurt */}
             <polygon
               points={`${secCx},${secBaseY - secRidgeH} ${secWallX1 + secEave},${secBaseY + secEaveDrop} ${secWallX1 + secEave},${secBaseY + secEaveDrop - secRafterH} ${secCx},${secBaseY - secRidgeH - secRafterH}`}
               fill="#F5D0A9"
               stroke="#78350F"
               strokeWidth={1.2}
             />
-            {/* Mønedrager */}
-            <rect
-              x={secCx - 4}
-              y={secBaseY - secRidgeH - secRafterH}
-              width={8}
-              height={Math.max(12, secRafterH * 1.1)}
-              fill="#FDE68A"
-              stroke="#B45309"
-              strokeWidth={1.1}
-            />
-            {/* Hanebjelke (reaches cleanly into both rafters) */}
-            {geometry.ridgeHeightAboveWallMm >= 220 && (() => {
-              const tiePxH = Math.max(5, Math.min(8, secRidgeH * 0.42));
-              const yTieBotPx = secBaseY - secRidgeH * 0.38;
-              const yTieTopPx = yTieBotPx - tiePxH;
-              const tanA = Math.tan(geometry.roofSlopeAngleRad);
-              const halfSpanBotPx = Math.min(
-                secWallSpan / 2 - 2,
-                (secRidgeH * 0.62 + secRafterH * 0.55) / Math.max(0.05, tanA),
-              );
-              const halfSpanTopPx = Math.min(
-                halfSpanBotPx,
-                Math.max(
-                  4,
-                  (yTieTopPx - (secBaseY - secRidgeH - secRafterH * 0.55)) / Math.max(0.05, tanA),
-                ),
-              );
-              return (
-                <polygon
-                  points={`${secCx - halfSpanBotPx},${yTieBotPx} ${secCx + halfSpanBotPx},${yTieBotPx} ${secCx + halfSpanTopPx},${yTieTopPx} ${secCx - halfSpanTopPx},${yTieTopPx}`}
+            {isTakstoler ? (
+              <g>
+                {/* Undergurt */}
+                <rect
+                  x={secWallX0}
+                  y={secBaseY - 7}
+                  width={secWallSpan}
+                  height={7}
                   fill="#F5D0A9"
-                  stroke="#DC2626"
-                  strokeWidth={1}
+                  stroke="#78350F"
+                  strokeWidth={1.1}
                 />
-              );
-            })()}
+                {/* W-fagverk */}
+                <polyline
+                  points={`${secCx - secWallSpan * 0.27},${secBaseY - secRidgeH * 0.46 - secRafterH * 0.45} ${secCx - secWallSpan * 0.17},${secBaseY - 3.5} ${secCx},${secBaseY - secRidgeH - secRafterH * 0.45} ${secCx + secWallSpan * 0.17},${secBaseY - 3.5} ${secCx + secWallSpan * 0.27},${secBaseY - secRidgeH * 0.46 - secRafterH * 0.45}`}
+                  fill="none"
+                  stroke="#78350F"
+                  strokeWidth={3.2}
+                  strokeLinejoin="round"
+                />
+              </g>
+            ) : (
+              <g>
+                {/* Mønedrager */}
+                <rect
+                  x={secCx - (isRidgeThroughGable ? 6 : 4)}
+                  y={secBaseY - secRidgeH - secRafterH}
+                  width={isRidgeThroughGable ? 12 : 8}
+                  height={isRidgeThroughGable ? Math.max(16, secRafterH + 8) : Math.max(12, secRafterH * 1.1)}
+                  fill="#FDE68A"
+                  stroke="#B45309"
+                  strokeWidth={1.1}
+                />
+                {/* Hanebjelke (reaches cleanly into both rafters) */}
+                {geometry.ridgeHeightAboveWallMm >= 220 && (() => {
+                  const tiePxH = Math.max(5, Math.min(8, secRidgeH * 0.42));
+                  const yTieBotPx = secBaseY - secRidgeH * 0.38;
+                  const yTieTopPx = yTieBotPx - tiePxH;
+                  const tanA = Math.tan(geometry.roofSlopeAngleRad);
+                  const halfSpanBotPx = Math.min(
+                    secWallSpan / 2 - 2,
+                    (secRidgeH * 0.62 + secRafterH * 0.55) / Math.max(0.05, tanA),
+                  );
+                  const halfSpanTopPx = Math.min(
+                    halfSpanBotPx,
+                    Math.max(
+                      4,
+                      (yTieTopPx - (secBaseY - secRidgeH - secRafterH * 0.55)) / Math.max(0.05, tanA),
+                    ),
+                  );
+                  return (
+                    <polygon
+                      points={`${secCx - halfSpanBotPx},${yTieBotPx} ${secCx + halfSpanBotPx},${yTieBotPx} ${secCx + halfSpanTopPx},${yTieTopPx} ${secCx - halfSpanTopPx},${yTieTopPx}`}
+                      fill="#F5D0A9"
+                      stroke="#DC2626"
+                      strokeWidth={1}
+                    />
+                  );
+                })()}
+              </g>
+            )}
             <DimLine
               x1={secWallX0}
               y1={secBaseY}
@@ -1169,13 +1299,33 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
           </g>
         ) : (
           <g>
-            {/* Pulttak single rafter (left low = North, right high = South) */}
+            {/* Pulttak single rafter / overgurt (left low = North, right high = South) */}
             <polygon
               points={`${secWallX0 - secEave},${secBaseY + secEaveDrop} ${secWallX1 + secEave},${secBaseY - secRidgeH - secEaveDrop} ${secWallX1 + secEave},${secBaseY - secRidgeH - secEaveDrop - secRafterH} ${secWallX0 - secEave},${secBaseY + secEaveDrop - secRafterH}`}
               fill="#F5D0A9"
               stroke="#78350F"
               strokeWidth={1.2}
             />
+            {isTakstoler && (
+              <g>
+                <rect
+                  x={secWallX0}
+                  y={secBaseY - 7}
+                  width={secWallSpan}
+                  height={7}
+                  fill="#F5D0A9"
+                  stroke="#78350F"
+                  strokeWidth={1.1}
+                />
+                <polyline
+                  points={`${secCx - secWallSpan * 0.18},${secBaseY - 3.5} ${secCx - secWallSpan * 0.18},${secBaseY - secRidgeH * 0.32 - secRafterH * 0.4} ${secCx},${secBaseY - 3.5} ${secCx},${secBaseY - secRidgeH * 0.5 - secRafterH * 0.4} ${secCx + secWallSpan * 0.22},${secBaseY - 3.5} ${secCx + secWallSpan * 0.22},${secBaseY - secRidgeH * 0.72 - secRafterH * 0.4} ${secWallX1 - 4},${secBaseY - 3.5} ${secWallX1 - 4},${secBaseY - secRidgeH - secRafterH * 0.4}`}
+                  fill="none"
+                  stroke="#78350F"
+                  strokeWidth={2.6}
+                  strokeLinejoin="round"
+                />
+              </g>
+            )}
             <DimLine
               x1={secWallX0}
               y1={secBaseY}
@@ -1193,14 +1343,30 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
             NØKKELMÅL TAKKONSTRUKSJON
           </text>
           <line x1={0} y1={8} x2={295} y2={8} stroke="#E4E4E7" />
-          <text x={0} y={26} fill="#52525B">Dimensjon:</text>
-          <text x={295} y={26} textAnchor="end" fill="#18181B" fontWeight={600}>{config.rafterDim} mm CC 600</text>
-          <text x={0} y={45} fill="#52525B">Kapp-lengde sperre:</text>
-          <text x={295} y={45} textAnchor="end" fill="#1D4ED8" fontWeight={700}>{geometry.rafterLengthMm} mm</text>
-          <text x={0} y={64} fill="#52525B">Takvinkel:</text>
-          <text x={295} y={64} textAnchor="end" fill="#18181B" fontWeight={600}>{config.roofAngleDeg}°</text>
-          <text x={0} y={83} fill="#52525B">Høydeforskjell tak:</text>
-          <text x={295} y={83} textAnchor="end" fill="#18181B" fontWeight={600}>{Math.round(geometry.ridgeHeightAboveWallMm)} mm</text>
+          <text x={0} y={26} fill="#52525B">Bæresystem:</text>
+          <text x={295} y={26} textAnchor="end" fill="#18181B" fontWeight={600}>
+            {isTakstoler ? 'Takstoler (CC 600)' : `Taksperrer ${config.rafterDim}`}
+          </text>
+          <text x={0} y={45} fill="#52525B">
+            {isTakstoler ? 'Takstol-bredde:' : 'Kapp-lengde sperre:'}
+          </text>
+          <text x={295} y={45} textAnchor="end" fill="#1D4ED8" fontWeight={700}>
+            {isTakstoler ? `${totWidMm} mm` : `${geometry.rafterLengthMm} mm`}
+          </text>
+          <text x={0} y={64} fill="#52525B">Takvinkel / høyde:</text>
+          <text x={295} y={64} textAnchor="end" fill="#18181B" fontWeight={600}>
+            {config.roofAngleDeg}° / +{Math.round(geometry.ridgeHeightAboveWallMm)} mm
+          </text>
+          <text x={0} y={83} fill="#52525B">Møne / gavlutstikk:</text>
+          <text x={295} y={83} textAnchor="end" fill="#18181B" fontWeight={600}>
+            {isTakstoler
+              ? 'Selvbærende (stikksperrer)'
+              : config.roofType === 'saltak'
+                ? isRidgeThroughGable
+                  ? 'Gjennom gavl (bærer utstikk)'
+                  : 'Stopper i gavlvegg'
+                : 'Pulttak (stikksperrer)'}
+          </text>
           <text x={0} y={102} fill="#52525B">Takfot / Gavlutstikk:</text>
           <text x={295} y={102} textAnchor="end" fill="#18181B" fontWeight={600}>{config.eaveOverhangMm} / {config.gableOverhangMm} mm</text>
         </g>
@@ -1209,16 +1375,18 @@ const RoofFramingSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig;
         <g transform="translate(30, 634)">
           <rect x={0} y={-9} width={14} height={10} fill="#F5D0A9" stroke="#78350F" />
           <text x={20} y={0} fontSize={10} fill="#3F3F46">
-            Taksperre {config.rafterDim} ({rafterCountTotal} stk)
+            {isTakstoler
+              ? `Takstol ${config.rafterDim} (${rafterCountTotal} stk)`
+              : `Taksperre ${config.rafterDim} (${rafterCountTotal} stk)`}
           </text>
-          {config.roofType === 'saltak' && (
+          {!isTakstoler && config.roofType === 'saltak' && (
             <>
               <rect x={210} y={-9} width={14} height={10} fill="#FDE68A" stroke="#B45309" />
               <text x={230} y={0} fontSize={10} fill="#3F3F46">
-                Mønedrager 48×198
+                {isRidgeThroughGable ? 'Mønedrager 2×48×223' : 'Mønedrager 48×198'}
               </text>
-              <line x1={365} y1={-4} x2={385} y2={-4} stroke="#DC2626" strokeWidth={1.5} strokeDasharray="3 2" />
-              <text x={392} y={0} fontSize={10} fill="#3F3F46">
+              <line x1={375} y1={-4} x2={395} y2={-4} stroke="#DC2626" strokeWidth={1.5} strokeDasharray="3 2" />
+              <text x={402} y={0} fontSize={10} fill="#3F3F46">
                 Hanebjelke 48×148
               </text>
             </>
@@ -1344,6 +1512,19 @@ const ElevationsSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; 
                 stroke="#334155"
                 strokeWidth={3.5}
               />
+              {/* Protruding mønedrager end grain when ridge beam carries gable overhang */}
+              {(config.roofStructureType ?? 'taksperrer') === 'taksperrer' &&
+                (config.ridgeBeamExtension ?? 'wall') === 'overhang' && (
+                  <rect
+                    x={wx0 + wallLen / 2 - 3.5}
+                    y={peakY - 2}
+                    width={7}
+                    height={Math.max(8, rafterH * 0.55)}
+                    fill="#D97706"
+                    stroke="#18181B"
+                    strokeWidth={0.9}
+                  />
+                )}
             </g>
           );
         }
@@ -1700,16 +1881,36 @@ const SectionDetailSvg = React.forwardRef<
           <rect x={wallOuterX} y={wallTopY + 8} width={studW} height={8} fill="#F5D0A9" stroke="#78350F" strokeWidth={1.1} />
           <rect x={wallOuterX} y={wallTopY} width={studW} height={8} fill="#F5D0A9" stroke="#78350F" strokeWidth={1.1} />
 
-          {/* Taksperre */}
+          {/* Taksperre / overgurt */}
           <polygon
             points={`${wallOuterX - eaveDx},${wallTopY + eaveDy} ${wallInnerX + slopeDx},${wallTopY - slopeDy} ${wallInnerX + slopeDx},${wallTopY - slopeDy - rafterH} ${wallOuterX - eaveDx},${wallTopY + eaveDy - rafterH}`}
             fill="#F5D0A9"
             stroke="#78350F"
             strokeWidth={1.3}
           />
+          {(config.roofStructureType ?? 'taksperrer') === 'takstoler' && (
+            <rect
+              x={wallOuterX + 2}
+              y={wallTopY - 12}
+              width={studW + slopeDx + 120 - 2}
+              height={12}
+              fill="#F5D0A9"
+              stroke="#78350F"
+              strokeWidth={1.2}
+            />
+          )}
 
           {callout(wallOuterX + studW / 2, (floorTopY + wallTopY) / 2, 540, 380, 'Stenderverk CC 600 + dobbel toppsvill', `${config.studDim} mm`)}
-          {callout(wallInnerX + 90, wallTopY - 32 - rafterH / 2, 540, 225, 'Taksperre CC 600', `${config.rafterDim} mm`)}
+          {callout(
+            wallInnerX + 90,
+            wallTopY - 32 - rafterH / 2,
+            540,
+            225,
+            (config.roofStructureType ?? 'taksperrer') === 'takstoler'
+              ? 'Takstol (overgurt + undergurt)'
+              : 'Taksperre CC 600',
+            `${config.rafterDim} mm`,
+          )}
         </g>
       )}
 
