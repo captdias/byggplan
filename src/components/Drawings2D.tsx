@@ -451,6 +451,103 @@ const JoistPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; g
     const y0 = (H - bWid) / 2;
 
     const rimT = Math.max(4, 48 * scale);
+    const isConcreteSlab = config.floorType === 'concrete_slab';
+    const joistSpacing = config.floorJoistSpacingMm ?? 600;
+
+    if (isConcreteSlab) {
+      const ringW = Math.max(8, 150 * scale);
+      const rebarStep = Math.max(18, 300 * scale);
+      const xBars: number[] = [];
+      for (let x = x0 + ringW + 10; x < x0 + bLen - ringW - 6; x += rebarStep) {
+        xBars.push(x);
+      }
+      const yBars: number[] = [];
+      for (let y = y0 + ringW + 10; y < y0 + bWid - ringW - 6; y += rebarStep) {
+        yBars.push(y);
+      }
+
+      return (
+        <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+          <rect x={0} y={0} width={W} height={H} fill="#FFFFFF" />
+          <text x={24} y={30} fontSize={14} fontWeight={700} fill="#18181B">
+            PLATE PÅ MARK — FUNDAMENTERING & ARMERING
+          </text>
+          <text x={24} y={48} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
+            L-kantelement 150 mm · 100 mm pukk · 200 mm EPS markisolasjon · Radonsperre · 100 mm armert B30
+          </text>
+
+          {/* EPS / Plate fill */}
+          <rect
+            x={x0 + ringW}
+            y={y0 + ringW}
+            width={Math.max(10, bLen - ringW * 2)}
+            height={Math.max(10, bWid - ringW * 2)}
+            fill="#EFF6FF"
+            stroke="#93C5FD"
+            strokeWidth={1}
+          />
+
+          {/* L-kantelement / Ringmur */}
+          <rect
+            x={x0}
+            y={y0}
+            width={bLen}
+            height={bWid}
+            fill="none"
+            stroke="#64748B"
+            strokeWidth={ringW}
+            strokeOpacity={0.55}
+          />
+          <rect x={x0} y={y0} width={bLen} height={bWid} fill="none" stroke="#1E293B" strokeWidth={1.3} />
+
+          {/* Armeringsnett grid */}
+          {xBars.map((bx, i) => (
+            <line
+              key={`rx-${i}`}
+              x1={bx}
+              y1={y0 + ringW + 4}
+              x2={bx}
+              y2={y0 + bWid - ringW - 4}
+              stroke="#475569"
+              strokeWidth={0.9}
+              strokeDasharray="4 2"
+            />
+          ))}
+          {yBars.map((by, i) => (
+            <line
+              key={`ry-${i}`}
+              x1={x0 + ringW + 4}
+              y1={by}
+              x2={x0 + bLen - ringW - 4}
+              y2={by}
+              stroke="#475569"
+              strokeWidth={0.9}
+              strokeDasharray="4 2"
+            />
+          ))}
+
+          <DimLine x1={x0} y1={y0 + bWid} x2={x0 + bLen} y2={y0 + bWid} label={`${config.lengthMm} mm`} offset={52} />
+          <DimLine x1={x0} y1={y0} x2={x0} y2={y0 + bWid} label={`${config.widthMm} mm`} offset={-52} vertical />
+
+          <g transform={`translate(${x0}, ${H - 32})`}>
+            <rect x={0} y={-8} width={14} height={10} fill="#CBD5E1" stroke="#1E293B" />
+            <text x={20} y={1} fontSize={10} fill="#3F3F46">
+              L-kantelement / ringmur
+            </text>
+            <rect x={165} y={-8} width={14} height={10} fill="#EFF6FF" stroke="#93C5FD" />
+            <text x={185} y={1} fontSize={10} fill="#3F3F46">
+              200 mm EPS + radonsperre + B30
+            </text>
+            <line x1={375} y1={-3} x2={395} y2={-3} stroke="#475569" strokeWidth={1.3} strokeDasharray="4 2" />
+            <text x={402} y={1} fontSize={10} fill="#3F3F46">
+              Armeringsnett Ø8 c/c 250
+            </text>
+          </g>
+        </svg>
+      );
+    }
+
+    const sortedJoists = [...geometry.joistXPositionsMm].sort((a, b) => a - b);
 
     return (
       <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
@@ -459,10 +556,11 @@ const JoistPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; g
           BJELKELAGSPLAN & FUNDAMENTERING
         </text>
         <text x={24} y={48} fontSize={10.5} fill="#52525B" fontFamily="JetBrains Mono, monospace">
-          Bjelker: {config.floorJoistDim} mm CC 600 ({geometry.joistXPositionsMm.length} stk) ·{' '}
+          Bjelker: {config.floorJoistDim} mm CC {joistSpacing} ({geometry.joistXPositionsMm.length} stk)
+          {config.widthMm >= 3200 ? ' + kortlinger' : ''} ·{' '}
           {config.foundationType === 'pilars'
             ? `Pilarer: ${geometry.pillarGrid.length} stk (c/c ca. ${config.pillarSpacingMm} mm)`
-            : 'Ringmur / plate på mark 200 mm'}
+            : 'Ventilert ringmur + svill 48×148 mm'}
         </text>
 
         {/* Ringmur outline if ringmur */}
@@ -513,8 +611,8 @@ const JoistPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; g
           strokeWidth={1.1}
         />
 
-        {/* Gulvbjelker CC 600 */}
-        {geometry.joistXPositionsMm.map((xMm, idx) => {
+        {/* Gulvbjelker CC 600 / CC 400 */}
+        {sortedJoists.map((xMm, idx) => {
           const jx = x0 + (xMm + config.lengthMm / 2) * scale;
           return (
             <rect
@@ -530,14 +628,36 @@ const JoistPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; g
           );
         })}
 
-        {/* CC 600 callout between 2nd and 3rd joist */}
-        {geometry.joistXPositionsMm.length >= 3 && (
+        {/* Kortlinger (staggered mid-span blocking for spans >= 3.2 m) */}
+        {config.widthMm >= 3200 &&
+          sortedJoists.slice(0, -1).map((xMm, idx) => {
+            const nextXMm = sortedJoists[idx + 1];
+            const x1 = x0 + (xMm + 24 + config.lengthMm / 2) * scale;
+            const x2 = x0 + (nextXMm - 24 + config.lengthMm / 2) * scale;
+            if (x2 - x1 <= 2) return null;
+            const ky = y0 + bWid / 2 + (idx % 2 === 0 ? -rimT * 0.9 : rimT * 0.9);
+            return (
+              <rect
+                key={`kort-${idx}`}
+                x={x1}
+                y={ky - rimT / 2}
+                width={x2 - x1}
+                height={rimT}
+                fill="#E7C294"
+                stroke="#78350F"
+                strokeWidth={0.8}
+              />
+            );
+          })}
+
+        {/* CC spacing callout between 2nd and 3rd joist */}
+        {sortedJoists.length >= 3 && (
           <DimLine
-            x1={x0 + (geometry.joistXPositionsMm[1] + config.lengthMm / 2) * scale}
-            y1={y0 + bWid / 2}
-            x2={x0 + (geometry.joistXPositionsMm[2] + config.lengthMm / 2) * scale}
-            y2={y0 + bWid / 2}
-            label="CC 600"
+            x1={x0 + (sortedJoists[1] + config.lengthMm / 2) * scale}
+            y1={y0 + bWid / 2 - 22}
+            x2={x0 + (sortedJoists[2] + config.lengthMm / 2) * scale}
+            y2={y0 + bWid / 2 - 22}
+            label={`CC ${joistSpacing}`}
             offset={0}
             color="#B45309"
           />
@@ -566,16 +686,16 @@ const JoistPlanSvg = React.forwardRef<SVGSVGElement, { config: BuildingConfig; g
         <g transform={`translate(${x0}, ${H - 32})`}>
           <rect x={0} y={-8} width={14} height={10} fill="#F5D0A9" stroke="#78350F" />
           <text x={20} y={1} fontSize={10} fill="#3F3F46">
-            Gulvbjelke {config.floorJoistDim}
+            Gulvbjelke {config.floorJoistDim} (CC {joistSpacing})
           </text>
           {config.foundationType === 'pilars' && (
             <>
-              <rect x={165} y={-8} width={18} height={10} fill="#FDE68A" stroke="#B45309" strokeDasharray="3 2" />
-              <text x={190} y={1} fontSize={10} fill="#3F3F46">
+              <rect x={190} y={-8} width={18} height={10} fill="#FDE68A" stroke="#B45309" strokeDasharray="3 2" />
+              <text x={214} y={1} fontSize={10} fill="#3F3F46">
                 Bæredrager 2×48x198
               </text>
-              <circle cx={330} cy={-3} r={6} fill="#CBD5E1" stroke="#1E293B" />
-              <text x={342} y={1} fontSize={10} fill="#3F3F46">
+              <circle cx={352} cy={-3} r={6} fill="#CBD5E1" stroke="#1E293B" />
+              <text x={364} y={1} fontSize={10} fill="#3F3F46">
                 Betongpilar Ø200 + søylesko ({geometry.pillarGrid.length} stk)
               </text>
             </>
@@ -1788,7 +1908,20 @@ const SectionDetailSvg = React.forwardRef<
       {/* 1. FUNDAMENT */}
       {layers.fundament && (
         <g>
-          {config.foundationType === 'pilars' ? (
+          {config.floorType === 'concrete_slab' ? (
+            <g>
+              <rect
+                x={wallOuterX - 4}
+                y={floorTopY}
+                width={studW + 6}
+                height={groundY - floorTopY + 14}
+                fill="#CBD5E1"
+                stroke="#1E293B"
+                strokeWidth={1.3}
+              />
+              {callout(wallOuterX + 12, groundY - 8, 540, 562, 'L-kantelement / ringmur', '150 mm')}
+            </g>
+          ) : config.foundationType === 'pilars' ? (
             <g>
               <rect
                 x={wallOuterX + 5}
@@ -1808,7 +1941,7 @@ const SectionDetailSvg = React.forwardRef<
                 fill="#94A3B8"
                 stroke="#1E293B"
               />
-              {callout(wallOuterX + 21, groundY - 12, 540, 560, 'Betongpilar Ø200 + søylesko')}
+              {callout(wallOuterX + 21, groundY - 12, 540, 562, 'Betongpilar Ø200 + søylesko')}
             </g>
           ) : (
             <g>
@@ -1823,73 +1956,219 @@ const SectionDetailSvg = React.forwardRef<
               />
               <rect
                 x={wallOuterX + studW + 8}
-                y={groundY - 28}
+                y={groundY - 16}
                 width={130}
-                height={28}
+                height={16}
                 fill="#E2E8F0"
                 stroke="#334155"
               />
-              {callout(wallOuterX + 15, groundY - 18, 540, 560, 'Ringmur & plate på mark', 'B30 + EPS')}
+              {callout(wallOuterX + 15, groundY - 14, 540, 562, 'Ventilert ringmur', '200 mm betong')}
             </g>
           )}
         </g>
       )}
 
-      {/* 2. GULVKONSTRUKSJON */}
-      {layers.gulv && (
+      {/* 2a. GULVBJELKELAG / PUKK & ARMERING */}
+      {layers.gulvBjelkelag && (
         <g>
-          {/* Bæredrager */}
-          {config.foundationType === 'pilars' && (
-            <rect
-              x={wallOuterX + 10}
-              y={groundY - geometry.bearerTopY * scale}
-              width={22}
-              height={geometry.bearerHeightMm * scale}
-              fill="#D9C39E"
-              stroke="#78350F"
-              strokeWidth={1.2}
-            />
-          )}
+          {config.floorType === 'concrete_slab' ? (
+            <g>
+              <rect
+                x={wallOuterX + studW + 2}
+                y={groundY - 14}
+                width={200}
+                height={14}
+                fill="#9CA3AF"
+                stroke="#4B5563"
+                strokeWidth={0.9}
+              />
+              <line
+                x1={wallOuterX + studW + 8}
+                y1={floorTopY + deckT * 0.45}
+                x2={wallOuterX + studW + 196}
+                y2={floorTopY + deckT * 0.45}
+                stroke="#1E293B"
+                strokeWidth={1.6}
+                strokeDasharray="6 3"
+              />
+              {callout(wallInnerX + 60, groundY - 7, 540, 532, 'Kapillærbrytende pukk + armeringsnett')}
+            </g>
+          ) : (
+            <g>
+              {/* Bæredrager / svill */}
+              {config.foundationType === 'pilars' ? (
+                <rect
+                  x={wallOuterX + 10}
+                  y={groundY - geometry.bearerTopY * scale}
+                  width={22}
+                  height={geometry.bearerHeightMm * scale}
+                  fill="#D9C39E"
+                  stroke="#78350F"
+                  strokeWidth={1.2}
+                />
+              ) : (
+                <rect
+                  x={wallOuterX}
+                  y={groundY - geometry.bearerTopY * scale}
+                  width={studW}
+                  height={geometry.bearerTopY * scale - geometry.foundationTopY * scale}
+                  fill="#D9C39E"
+                  stroke="#78350F"
+                  strokeWidth={1.1}
+                />
+              )}
 
-          {/* Gulvbjelke + isolasjon */}
-          <rect
-            x={wallOuterX}
-            y={joistBotY - joistH}
-            width={220}
-            height={joistH}
-            fill={config.floorType === 'insulated' ? '#FEF08A' : '#F5D0A9'}
-            stroke="#78350F"
-            strokeWidth={1.2}
-          />
-          {/* Stubbeloft under */}
-          {config.floorType === 'insulated' && (
-            <rect x={wallOuterX} y={joistBotY} width={220} height={4} fill="#475569" />
+              {/* Gulvbjelke */}
+              <rect
+                x={wallOuterX}
+                y={joistBotY - joistH}
+                width={220}
+                height={joistH}
+                fill="#F5D0A9"
+                stroke="#78350F"
+                strokeWidth={1.2}
+              />
+              {callout(
+                wallInnerX + 45,
+                joistBotY - joistH / 2,
+                540,
+                532,
+                `Gulvbjelkelag CC ${config.floorJoistSpacingMm ?? 600}`,
+                `${config.floorJoistDim} mm`,
+              )}
+            </g>
           )}
-          {/* Gulvspon / Terrassebord */}
-          <rect
-            x={wallOuterX}
-            y={floorTopY}
-            width={220}
-            height={deckT}
-            fill="#E0B684"
-            stroke="#78350F"
-            strokeWidth={1.2}
-          />
+        </g>
+      )}
 
-          {callout(
-            wallInnerX + 60,
-            floorTopY + deckT / 2,
-            540,
-            490,
-            config.floorType === 'insulated' ? '22 mm gulvspon + isolasjon + stubbeloft' : '28x120 terrassebord (uisolert)',
+      {/* 2b. GULVTETTING (Stubbeloft, Isolasjon, Dampsperre / EPS + Radonsperre) */}
+      {layers.gulvTetting && (
+        <g>
+          {config.floorType === 'concrete_slab' ? (
+            <g>
+              <rect
+                x={wallOuterX + studW + 2}
+                y={groundY - 40}
+                width={200}
+                height={26}
+                fill="#DBEAFE"
+                stroke="#3B82F6"
+                strokeWidth={1}
+              />
+              <line
+                x1={wallOuterX + studW + 2}
+                y1={groundY - 41}
+                x2={wallOuterX + studW + 202}
+                y2={groundY - 41}
+                stroke="#0284C7"
+                strokeWidth={2}
+              />
+              {callout(wallInnerX + 75, groundY - 27, 540, 502, '200 mm EPS markisolasjon + radonsperre')}
+            </g>
+          ) : (
+            config.floorType === 'insulated' && (
+              <g>
+                {/* Mineralull mellom bjelker */}
+                <rect
+                  x={wallOuterX + 8}
+                  y={joistBotY - joistH + 3}
+                  width={208}
+                  height={joistH - 7}
+                  fill="#FEF08A"
+                  fillOpacity={0.88}
+                  stroke="#CA8A04"
+                  strokeWidth={0.8}
+                />
+                {/* Stubbeloft / vindsperre under */}
+                <rect
+                  x={wallOuterX + 4}
+                  y={
+                    (config.floorSubfloorType ?? 'asfaltplate') === 'vindsperreduk'
+                      ? joistBotY
+                      : joistBotY - 4
+                  }
+                  width={214}
+                  height={4}
+                  fill={
+                    (config.floorSubfloorType ?? 'asfaltplate') === 'impregnert_bord'
+                      ? '#A89F74'
+                      : '#475569'
+                  }
+                />
+                {/* PE Dampsperre på varm side */}
+                <line
+                  x1={wallOuterX}
+                  y1={joistBotY - joistH}
+                  x2={wallOuterX + 220}
+                  y2={joistBotY - joistH}
+                  stroke="#0284C7"
+                  strokeWidth={2}
+                />
+                {callout(
+                  wallInnerX + 85,
+                  joistBotY - joistH * 0.45,
+                  540,
+                  502,
+                  (config.floorSubfloorType ?? 'asfaltplate') === 'vindsperreduk'
+                    ? 'Vindsperreduk + lekter + isolasjon + dampsperre'
+                    : (config.floorSubfloorType ?? 'asfaltplate') === 'impregnert_bord'
+                      ? 'Imp. stubbeloftsbord + isolasjon + dampsperre'
+                      : '12 mm asfaltplate + isolasjon + dampsperre',
+                )}
+              </g>
+            )
           )}
-          {callout(
-            wallInnerX + 40,
-            joistBotY - joistH / 2,
-            540,
-            522,
-            'Gulvbjelkelag CC 600',
-            `${config.floorJoistDim} mm`,
+        </g>
+      )}
+
+      {/* 2c. GULVDEKKE (Overgulv / Betongplate) */}
+      {layers.gulvDekke && (
+        <g>
+          {config.floorType === 'concrete_slab' ? (
+            <g>
+              <rect
+                x={wallOuterX + studW + 2}
+                y={floorTopY}
+                width={200}
+                height={deckT}
+                fill="#CBD5E1"
+                stroke="#334155"
+                strokeWidth={1.2}
+              />
+              {callout(wallInnerX + 60, floorTopY + deckT / 2, 540, 472, '100 mm støpt betongplate B30')}
+            </g>
+          ) : (
+            <g>
+              <rect
+                x={wallOuterX}
+                y={floorTopY}
+                width={220}
+                height={deckT}
+                fill={
+                  (config.floorDeckMaterial ??
+                    (config.floorType === 'insulated' ? 'gulvspon' : 'terrassebord')) === 'gulvspon'
+                    ? '#E0B684'
+                    : (config.floorDeckMaterial ?? 'terrassebord') === 'tregulv'
+                      ? '#F5D0A9'
+                      : '#B5A87D'
+                }
+                stroke="#78350F"
+                strokeWidth={1.2}
+              />
+              {callout(
+                wallInnerX + 60,
+                floorTopY + deckT / 2,
+                540,
+                472,
+                config.floorType === 'insulated'
+                  ? (config.floorDeckMaterial ?? 'gulvspon') === 'tregulv'
+                    ? '21×120 furu gulvbord'
+                    : '22 mm gulvsponplater'
+                  : (config.floorDeckMaterial ?? 'terrassebord') === 'tregulv'
+                    ? '21×120 furu gulvbord (uisolert)'
+                    : '28×120 imp. terrassebord (uisolert)',
+              )}
+            </g>
           )}
         </g>
       )}

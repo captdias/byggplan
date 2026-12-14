@@ -6,7 +6,10 @@ import {
   CladdingType,
   CladdingWidthMm,
   EaveEnclosure,
+  FloorDeckMaterial,
   FloorJoistDim,
+  FloorJoistSpacing,
+  FloorSubfloorType,
   FloorType,
   FoundationType,
   LayerVisibility,
@@ -23,7 +26,14 @@ import {
   WindowTrimStyle,
 } from '../types/building';
 import { clampOpeningToWall, getWallLength } from '../engine/calculations';
-import { CLADDING_PROFILES, SILL_STYLES, TRIM_STYLES, WALL_LABELS } from '../engine/presets';
+import {
+  CLADDING_PROFILES,
+  FLOOR_DECK_MATERIALS,
+  FLOOR_SUBFLOOR_TYPES,
+  SILL_STYLES,
+  TRIM_STYLES,
+  WALL_LABELS,
+} from '../engine/presets';
 import { CLADDING_FINISHES, CladdingFinishId } from '../three/textures';
 
 interface ControlPanelProps {
@@ -229,65 +239,179 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         <SectionHeader
           id="foundation"
           title="02. Fundament og gulv"
-          summary={`${config.foundationType === 'pilars' ? 'Søylesko' : 'Ringmur'} · ${config.floorJoistDim}`}
+          summary={
+            config.floorType === 'concrete_slab'
+              ? 'Plate på mark · EPS + radonsperre'
+              : `${config.foundationType === 'pilars' ? 'Søylesko' : 'Ringmur'} · ${config.floorJoistDim} CC ${config.floorJoistSpacingMm ?? 600}`
+          }
         />
         {openSections.foundation && (
           <div className="px-4 pb-4 pt-1 space-y-3.5">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-zinc-700">Fundamenttype</label>
-              <select
-                value={config.foundationType}
-                onChange={(e) =>
-                  onChangeConfig((p) => ({ ...p, foundationType: e.target.value as FoundationType }))
-                }
-                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="pilars">Betongpilarer / søylesko</option>
-                <option value="ringmur">Ringmur / plate på mark</option>
-              </select>
-            </div>
-
-            {config.foundationType === 'pilars' && (
-              <SliderField
-                label="Maks pilaravstand (langs drager)"
-                value={config.pillarSpacingMm}
-                min={1200}
-                max={2400}
-                step={100}
-                unit="mm"
-                onChange={(v) => onChangeConfig((p) => ({ ...p, pillarSpacingMm: v }))}
-              />
-            )}
-
-            <div className="space-y-1.5">
               <label className="block text-xs font-medium text-zinc-700">
-                Gulvbjelkedimensjon (CC 600 mm)
+                Gulvkonstruksjon (Norsk standard)
               </label>
               <select
-                value={config.floorJoistDim}
-                onChange={(e) =>
-                  onChangeConfig((p) => ({ ...p, floorJoistDim: e.target.value as FloorJoistDim }))
-                }
+                value={config.floorType}
+                onChange={(e) => {
+                  const nextType = e.target.value as FloorType;
+                  onChangeConfig((p) => {
+                    const currentDeck =
+                      p.floorDeckMaterial ?? (p.floorType === 'insulated' ? 'gulvspon' : 'terrassebord');
+                    const nextDeck =
+                      nextType === 'insulated' && currentDeck === 'terrassebord'
+                        ? 'gulvspon'
+                        : nextType === 'uninsulated' && currentDeck === 'gulvspon'
+                          ? 'terrassebord'
+                          : currentDeck;
+                    return {
+                      ...p,
+                      floorType: nextType,
+                      foundationType: nextType === 'concrete_slab' ? 'ringmur' : p.foundationType,
+                      floorDeckMaterial: nextDeck,
+                    };
+                  });
+                }}
                 className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
               >
-                <option value="48x148">48 × 148 mm (C24 + kantbjelker)</option>
-                <option value="48x198">48 × 198 mm (C24 + kantbjelker)</option>
+                <option value="insulated">Isolert trebjelkelag (stubbeloft + isolasjon + dampsperre)</option>
+                <option value="uninsulated">Uisolert trebjelkelag (åpent tregulv / terrasse)</option>
+                <option value="concrete_slab">Støpt plate på mark (pukk, 200 mm EPS, radonsperre)</option>
               </select>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-zinc-700">Gulvoppbygging</label>
-              <select
-                value={config.floorType}
-                onChange={(e) =>
-                  onChangeConfig((p) => ({ ...p, floorType: e.target.value as FloorType }))
-                }
-                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="insulated">Isolert gulv (stubbeloft, isolasjon, 22 mm spon)</option>
-                <option value="uninsulated">Uisolert tregulv / 28×120 terrassebord</option>
-              </select>
-            </div>
+            {config.floorType !== 'concrete_slab' ? (
+              <>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-zinc-700">Fundamenttype</label>
+                  <select
+                    value={config.foundationType}
+                    onChange={(e) =>
+                      onChangeConfig((p) => ({
+                        ...p,
+                        foundationType: e.target.value as FoundationType,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+                  >
+                    <option value="pilars">Betongpilarer / søylesko + dragere</option>
+                    <option value="ringmur">Ventilert ringmur + svill 48×148</option>
+                  </select>
+                </div>
+
+                {config.foundationType === 'pilars' && (
+                  <SliderField
+                    label="Maks pilaravstand (langs drager)"
+                    value={config.pillarSpacingMm}
+                    min={1200}
+                    max={2400}
+                    step={100}
+                    unit="mm"
+                    onChange={(v) => onChangeConfig((p) => ({ ...p, pillarSpacingMm: v }))}
+                  />
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-zinc-700">Gulvbjelker (C24)</label>
+                    <select
+                      value={config.floorJoistDim}
+                      onChange={(e) =>
+                        onChangeConfig((p) => ({
+                          ...p,
+                          floorJoistDim: e.target.value as FloorJoistDim,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+                    >
+                      <option value="48x148">48 × 148 mm</option>
+                      <option value="48x198">48 × 198 mm</option>
+                      <option value="48x223">48 × 223 mm</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-zinc-700">Senteravstand</label>
+                    <select
+                      value={config.floorJoistSpacingMm ?? 600}
+                      onChange={(e) =>
+                        onChangeConfig((p) => ({
+                          ...p,
+                          floorJoistSpacingMm: Number(e.target.value) as FloorJoistSpacing,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+                    >
+                      <option value={600}>CC 600 mm</option>
+                      <option value={400}>CC 400 mm (stivere)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {config.floorType === 'insulated' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-zinc-700">
+                      Stubbeloft / vindsperre under bjelkelag
+                    </label>
+                    <select
+                      value={config.floorSubfloorType ?? 'asfaltplate'}
+                      onChange={(e) =>
+                        onChangeConfig((p) => ({
+                          ...p,
+                          floorSubfloorType: e.target.value as FloorSubfloorType,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+                    >
+                      {FLOOR_SUBFLOOR_TYPES.map((sub) => (
+                        <option key={sub.id} value={sub.id}>
+                          {sub.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-zinc-500">
+                      {
+                        FLOOR_SUBFLOOR_TYPES.find(
+                          (s) => s.id === (config.floorSubfloorType ?? 'asfaltplate'),
+                        )?.description
+                      }
+                    </p>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-zinc-700">Gulvdekke / overgulv</label>
+                  <select
+                    value={
+                      config.floorDeckMaterial ??
+                      (config.floorType === 'insulated' ? 'gulvspon' : 'terrassebord')
+                    }
+                    onChange={(e) =>
+                      onChangeConfig((p) => ({
+                        ...p,
+                        floorDeckMaterial: e.target.value as FloorDeckMaterial,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-blue-600 focus:outline-none"
+                  >
+                    {FLOOR_DECK_MATERIALS.filter((m) =>
+                      m.forTypes.includes(config.floorType === 'insulated' ? 'insulated' : 'uninsulated'),
+                    ).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] text-zinc-700 space-y-1">
+                <div className="font-semibold text-zinc-900">Oppbygging etter TEK17 / norsk praksis</div>
+                <p>
+                  L-kantelement / ringmur rundt kant, 100 mm kapillærbrytende pukk, 200 mm EPS markisolasjon,
+                  godkjent radonsperre og 100 mm armert B30 betongplate.
+                </p>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -875,15 +999,17 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         <SectionHeader id="layers" title="06. Bygningslag (3D og snitt)" />
         {openSections.layers && (
           <div className="px-4 pb-4 pt-1 space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-1">
-              <span>Skjul/vis lag for å inspisere konstruksjonen</span>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-zinc-500 pb-1">
+              <span>Stegvis oppbygging i 3D og snitt</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() =>
                     onChangeLayers(() => ({
                       fundament: true,
-                      gulv: true,
+                      gulvBjelkelag: true,
+                      gulvTetting: true,
+                      gulvDekke: true,
                       reisverk: true,
                       vindsperre: true,
                       lekting: true,
@@ -901,7 +1027,29 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onClick={() =>
                     onChangeLayers(() => ({
                       fundament: true,
-                      gulv: true,
+                      gulvBjelkelag: true,
+                      gulvTetting: true,
+                      gulvDekke: false,
+                      reisverk: false,
+                      vindsperre: false,
+                      lekting: false,
+                      kledning: false,
+                      detaljer: false,
+                    }))
+                  }
+                  className="text-blue-700 hover:underline font-medium"
+                >
+                  Gulv
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeLayers(() => ({
+                      fundament: true,
+                      gulvBjelkelag: true,
+                      gulvTetting: true,
+                      gulvDekke: true,
                       reisverk: true,
                       vindsperre: true,
                       lekting: true,
@@ -919,7 +1067,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onClick={() =>
                     onChangeLayers(() => ({
                       fundament: true,
-                      gulv: true,
+                      gulvBjelkelag: true,
+                      gulvTetting: false,
+                      gulvDekke: false,
                       reisverk: true,
                       vindsperre: false,
                       lekting: false,
@@ -938,38 +1088,69 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               [
                 {
                   key: 'fundament',
-                  label: 'Fundament',
-                  sub: 'Søylesko/pilarer eller ringmur',
+                  label: '1. Fundament',
+                  sub:
+                    config.floorType === 'concrete_slab'
+                      ? 'Ringmur / L-kantelement rundt såle'
+                      : 'Søylesko/pilarer eller ringmur',
                 },
                 {
-                  key: 'gulv',
-                  label: 'Gulvkonstruksjon',
-                  sub: 'Dragere, bjelkelag, stubbeloft & gulvspon',
+                  key: 'gulvBjelkelag',
+                  label:
+                    config.floorType === 'concrete_slab'
+                      ? '2a. Pukk & armering'
+                      : '2a. Gulvbjelkelag & dragere',
+                  sub:
+                    config.floorType === 'concrete_slab'
+                      ? 'Kapillærbrytende pukk + armeringsnett'
+                      : 'Dragere/svill, kantbjelker, gulvbjelker & kortlinger',
+                },
+                {
+                  key: 'gulvTetting',
+                  label:
+                    config.floorType === 'concrete_slab'
+                      ? '2b. Markisolasjon & radonsperre'
+                      : '2b. Stubbeloft, isolasjon & sperre',
+                  sub:
+                    config.floorType === 'concrete_slab'
+                      ? '200 mm EPS markplater + radonsperre'
+                      : 'Stubbeloft/vindsperre, mineralull mellom bjelker & dampsperre',
+                },
+                {
+                  key: 'gulvDekke',
+                  label:
+                    config.floorType === 'concrete_slab'
+                      ? '2c. Støpt betongplate'
+                      : '2c. Gulvdekke (overgulv)',
+                  sub:
+                    config.floorType === 'concrete_slab'
+                      ? '100 mm støpt B30 betongplate'
+                      : '22 mm gulvspon, furubord eller terrassebord',
                 },
                 {
                   key: 'reisverk',
-                  label: 'Reisverk',
+                  label: '3. Reisverk & takstoler',
                   sub: 'Stenderverk CC 600 og takkonstruksjon',
                 },
                 {
                   key: 'vindsperre',
-                  label: 'Vindsperre og undertak',
+                  label: '4. Vindsperre & undertak',
                   sub: 'Vindsperre yttervegg & rupanel/undertak',
                 },
                 {
                   key: 'lekting',
-                  label: 'Lekting (vegg og tak)',
+                  label: '5. Lekting (vegg og tak)',
                   sub: 'Musebånd, lekting rundt vindu, spikerslag, sløyfer & taklekter',
                 },
                 {
                   key: 'kledning',
-                  label: 'Ytterkledning',
+                  label: '6. Ytterkledning',
                   sub: 'Kledningsbord på yttervegger & hjørnekasser',
                 },
                 {
                   key: 'detaljer',
-                  label: 'Detaljer og tekking',
-                  sub: 'Taktekking, vinduer, dører, israft & vindskier',
+                  label: '7. Detaljer & tekking',
+                  sub: 'Taktekking, vinduer, dører, lister, vannbrett & vindskier',
                 },
               ] as const
             ).map((item) => (

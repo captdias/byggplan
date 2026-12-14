@@ -19,6 +19,10 @@ export interface MaterialLibrary {
   windowFrame: THREE.MeshStandardMaterial;
   windowGlass: THREE.MeshPhysicalMaterial;
   doorLeaf: THREE.MeshStandardMaterial;
+  vaporBarrier: THREE.MeshStandardMaterial;
+  asfaltPlate: THREE.MeshStandardMaterial;
+  epsFoam: THREE.MeshStandardMaterial;
+  gravel: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -425,6 +429,35 @@ export function createMaterialLibrary(
     metalness: 0.05,
   });
 
+  const vaporBarrier = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    roughness: 0.25,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  const asfaltPlate = new THREE.MeshStandardMaterial({
+    color: 0x2c2a27,
+    roughness: 0.94,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+
+  const epsFoam = new THREE.MeshStandardMaterial({
+    color: 0xdbeafe,
+    roughness: 0.9,
+    metalness: 0.0,
+  });
+
+  const gravel = new THREE.MeshStandardMaterial({
+    color: 0x7b7e82,
+    roughness: 0.96,
+    metalness: 0.0,
+  });
+
   const allMaterials = [
     concrete,
     steel,
@@ -443,6 +476,10 @@ export function createMaterialLibrary(
     windowFrame,
     windowGlass,
     doorLeaf,
+    vaporBarrier,
+    asfaltPlate,
+    epsFoam,
+    gravel,
   ];
 
   return {
@@ -464,6 +501,10 @@ export function createMaterialLibrary(
     windowFrame,
     windowGlass,
     doorLeaf,
+    vaporBarrier,
+    asfaltPlate,
+    epsFoam,
+    gravel,
     dispose: () => {
       allMaterials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());

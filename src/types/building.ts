@@ -1,6 +1,9 @@
 export type FoundationType = 'pilars' | 'ringmur';
-export type FloorJoistDim = '48x148' | '48x198';
-export type FloorType = 'insulated' | 'uninsulated';
+export type FloorJoistDim = '48x148' | '48x198' | '48x223';
+export type FloorType = 'insulated' | 'uninsulated' | 'concrete_slab';
+export type FloorSubfloorType = 'asfaltplate' | 'vindsperreduk' | 'impregnert_bord';
+export type FloorDeckMaterial = 'gulvspon' | 'tregulv' | 'terrassebord';
+export type FloorJoistSpacing = 600 | 400;
 export type StudDim = '48x98' | '48x148';
 export type CladdingType = 'horizontal' | 'vertical';
 export type CladdingProfile =
@@ -38,7 +41,9 @@ export interface Opening {
 
 export interface LayerVisibility {
   fundament: boolean;
-  gulv: boolean;
+  gulvBjelkelag: boolean;
+  gulvTetting: boolean;
+  gulvDekke: boolean;
   reisverk: boolean;
   vindsperre: boolean;
   lekting: boolean;
@@ -56,7 +61,10 @@ export interface BuildingConfig {
   foundationType: FoundationType;
   pillarSpacingMm: number;
   floorJoistDim: FloorJoistDim;
+  floorJoistSpacingMm?: FloorJoistSpacing;
   floorType: FloorType;
+  floorSubfloorType?: FloorSubfloorType;
+  floorDeckMaterial?: FloorDeckMaterial;
 
   // Vegger
   studDim: StudDim;

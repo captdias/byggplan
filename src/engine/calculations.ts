@@ -46,14 +46,14 @@ export function clampOpeningToWall(opening: Opening, wallLengthMm: number, wallH
 }
 
 /**
- * Generate CC 600 positions from 0 to spanMm
+ * Generate CC spacing positions (600 or 400 mm) from 0 to spanMm
  */
-function generateCC600Positions(spanMm: number, memberThicknessMm = 48): number[] {
+function generateCC600Positions(spanMm: number, memberThicknessMm = 48, spacingMm = 600): number[] {
   const positions: number[] = [memberThicknessMm / 2];
-  let cursor = 600;
+  let cursor = spacingMm;
   while (cursor < spanMm - memberThicknessMm - 100) {
     positions.push(cursor);
-    cursor += 600;
+    cursor += spacingMm;
   }
   positions.push(spanMm - memberThicknessMm / 2);
   return positions;
@@ -226,10 +226,13 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     lengthMm,
     widthMm,
     wallHeightMm,
-    foundationType,
+    foundationType: rawFoundationType,
     pillarSpacingMm,
     floorJoistDim,
+    floorJoistSpacingMm = 600,
     floorType,
+    floorSubfloorType = 'asfaltplate',
+    floorDeckMaterial = floorType === 'insulated' ? 'gulvspon' : 'terrassebord',
     studDim,
     claddingType,
     claddingProfile,
@@ -246,10 +249,25 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     openings,
   } = config;
 
-  const joistHeightMm = parseTimberHeight(floorJoistDim);
+  const isConcreteSlab = floorType === 'concrete_slab';
+  const foundationType = isConcreteSlab ? 'ringmur' : rawFoundationType;
+  const effectiveDeckMaterial =
+    floorType === 'insulated' && floorDeckMaterial === 'terrassebord'
+      ? 'gulvspon'
+      : floorType === 'uninsulated' && floorDeckMaterial === 'gulvspon'
+        ? 'terrassebord'
+        : floorDeckMaterial;
+
+  const joistHeightMm = isConcreteSlab ? 200 : parseTimberHeight(floorJoistDim);
   const studDepthMm = parseTimberHeight(studDim);
   const rafterHeightMm = parseTimberHeight(rafterDim);
-  const floorDeckThicknessMm = floorType === 'insulated' ? 22 : 28;
+  const floorDeckThicknessMm = isConcreteSlab
+    ? 100
+    : effectiveDeckMaterial === 'gulvspon'
+      ? 22
+      : effectiveDeckMaterial === 'tregulv'
+        ? 21
+        : 28;
 
   // Elevations
   let foundationTopY = 0;
@@ -257,7 +275,11 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
   let bearerTopY = 0;
   const bearerHeightMm = 198;
 
-  if (foundationType === 'pilars') {
+  if (isConcreteSlab) {
+    foundationTopY = 200; // Top of ringmur / kantelement base
+    bearerBottomY = 0;
+    bearerTopY = 0;
+  } else if (foundationType === 'pilars') {
     foundationTopY = 220; // Top of concrete pier
     bearerBottomY = 260; // Bottom of bearer in søylesko
     bearerTopY = bearerBottomY + bearerHeightMm; // 458
@@ -267,7 +289,7 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     bearerTopY = 348; // Treated 48mm svill on ringmur
   }
 
-  const joistBottomY = bearerTopY;
+  const joistBottomY = isConcreteSlab ? 0 : bearerTopY;
   const joistTopY = joistBottomY + joistHeightMm;
   const floorTopY = joistTopY + floorDeckThicknessMm;
   const wallTopY = floorTopY + wallHeightMm;
@@ -276,13 +298,15 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
   const bearerCountZ = widthMm <= 2600 ? 2 : widthMm <= 4800 ? 3 : 4;
   const zInset = 180;
   const bearerZPositionsMm: number[] = [];
-  for (let i = 0; i < bearerCountZ; i++) {
-    const t = i / (bearerCountZ - 1);
-    bearerZPositionsMm.push(-widthMm / 2 + zInset + t * (widthMm - zInset * 2));
+  if (!isConcreteSlab) {
+    for (let i = 0; i < bearerCountZ; i++) {
+      const t = i / (bearerCountZ - 1);
+      bearerZPositionsMm.push(-widthMm / 2 + zInset + t * (widthMm - zInset * 2));
+    }
   }
 
   const pillarGrid: PillarPoint[] = [];
-  if (foundationType === 'pilars') {
+  if (foundationType === 'pilars' && !isConcreteSlab) {
     const xInset = 250;
     const effectiveSpanX = Math.max(400, lengthMm - xInset * 2);
     const numSegmentsX = Math.max(1, Math.ceil(effectiveSpanX / pillarSpacingMm));
@@ -294,8 +318,10 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     }
   }
 
-  // Joists along X (each joist spans widthMm along Z, positioned along X at CC 600)
-  const joistXPositionsMm = generateCC600Positions(lengthMm, 48).map((x) => x - lengthMm / 2);
+  // Joists along X (each joist spans widthMm along Z, positioned along X at CC 600 or CC 400)
+  const joistXPositionsMm = isConcreteSlab
+    ? []
+    : generateCC600Positions(lengthMm, 48, floorJoistSpacingMm).map((x) => x - lengthMm / 2);
 
   // Rafters along X (CC 600, plus overhang outriggers)
   const rafterXPositionsMm = generateCC600Positions(lengthMm, 48).map((x) => x - lengthMm / 2);
@@ -376,59 +402,95 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
   // --- CUT LIST (Kapp-liste) ---
   const cutList: CutListItem[] = [];
 
-  // 1. Gulv: Bearers + Rim joists + Floor joists
-  if (foundationType === 'pilars') {
+  // 1. Gulv: Bearers + Rim joists + Floor joists + Kortlinger + Stubbeloftslekter
+  if (!isConcreteSlab) {
+    if (foundationType === 'pilars') {
+      cutList.push({
+        id: 'cut-bearers',
+        category: 'Gulv',
+        dimension: '48x198',
+        description: 'Bæredrager (dobbel 48x198 under bjelkelag)',
+        lengthMm: lengthMm,
+        quantity: bearerZPositionsMm.length * 2,
+        totalLinearMeters: (lengthMm * bearerZPositionsMm.length * 2) / 1000,
+        note: 'Impregnert C24 (spikres/skrus sammen parvis)',
+      });
+    } else {
+      cutList.push({
+        id: 'cut-ringmur-svill',
+        category: 'Gulv',
+        dimension: '48x148',
+        description: 'Trykkimpregnert bunnsvill på ringmur',
+        lengthMm: lengthMm,
+        quantity: 2,
+        totalLinearMeters: (lengthMm * 2) / 1000,
+      });
+      cutList.push({
+        id: 'cut-ringmur-svill-w',
+        category: 'Gulv',
+        dimension: '48x148',
+        description: 'Trykkimpregnert bunnsvill gavl (ringmur)',
+        lengthMm: widthMm - 96,
+        quantity: 2,
+        totalLinearMeters: ((widthMm - 96) * 2) / 1000,
+      });
+    }
+
     cutList.push({
-      id: 'cut-bearers',
+      id: 'cut-rim-joists',
       category: 'Gulv',
-      dimension: '48x198',
-      description: 'Bæredrager (dobbel 48x198 under bjelkelag)',
-      lengthMm: lengthMm,
-      quantity: bearerZPositionsMm.length * 2,
-      totalLinearMeters: (lengthMm * bearerZPositionsMm.length * 2) / 1000,
-      note: 'Impregnert C24 (spikres/skrus sammen parvis)',
-    });
-  } else {
-    cutList.push({
-      id: 'cut-ringmur-svill',
-      category: 'Gulv',
-      dimension: '48x148',
-      description: 'Trykkimpregnert bunnsvill på ringmur',
+      dimension: floorJoistDim,
+      description: 'Kantbjelker langs langvegger',
       lengthMm: lengthMm,
       quantity: 2,
       totalLinearMeters: (lengthMm * 2) / 1000,
     });
+
+    const joistCutLen = widthMm - 96; // inside rim joists
     cutList.push({
-      id: 'cut-ringmur-svill-w',
+      id: 'cut-floor-joists',
       category: 'Gulv',
-      dimension: '48x148',
-      description: 'Trykkimpregnert bunnsvill gavl (ringmur)',
-      lengthMm: widthMm - 96,
-      quantity: 2,
-      totalLinearMeters: ((widthMm - 96) * 2) / 1000,
+      dimension: floorJoistDim,
+      description: `Gulvbjelker (CC ${floorJoistSpacingMm} mm)`,
+      lengthMm: joistCutLen,
+      quantity: joistXPositionsMm.length,
+      totalLinearMeters: (joistCutLen * joistXPositionsMm.length) / 1000,
     });
+
+    if (widthMm >= 3200 && joistXPositionsMm.length >= 2) {
+      const bayCount = joistXPositionsMm.length - 1;
+      const kortlingLen = Math.max(200, Math.round(floorJoistSpacingMm - 48));
+      cutList.push({
+        id: 'cut-floor-kortlinger',
+        category: 'Gulv',
+        dimension: floorJoistDim,
+        description: 'Avstivningskubbing (kortlinger midt på spenn)',
+        lengthMm: kortlingLen,
+        quantity: bayCount,
+        totalLinearMeters: (kortlingLen * bayCount) / 1000,
+      });
+    }
+
+    if (floorType === 'insulated') {
+      const stubbeloftLathQty =
+        floorSubfloorType === 'vindsperreduk'
+          ? Math.max(4, Math.ceil(widthMm / 400))
+          : Math.max(2, (joistXPositionsMm.length - 1) * 2);
+      const stubbeloftLathLen = floorSubfloorType === 'vindsperreduk' ? lengthMm : joistCutLen;
+      cutList.push({
+        id: 'cut-stubbeloft-lekter',
+        category: 'Gulv',
+        dimension: '23x48',
+        description:
+          floorSubfloorType === 'vindsperreduk'
+            ? 'Lekter under bjelkelag for vindsperreduk (CC 400)'
+            : 'Støtte-lekter langs gulvbjelker for stubbeloft',
+        lengthMm: stubbeloftLathLen,
+        quantity: stubbeloftLathQty,
+        totalLinearMeters: Math.round(((stubbeloftLathLen * stubbeloftLathQty) / 1000) * 10) / 10,
+      });
+    }
   }
-
-  cutList.push({
-    id: 'cut-rim-joists',
-    category: 'Gulv',
-    dimension: floorJoistDim,
-    description: 'Kantbjelker langs langvegger',
-    lengthMm: lengthMm,
-    quantity: 2,
-    totalLinearMeters: (lengthMm * 2) / 1000,
-  });
-
-  const joistCutLen = widthMm - 96; // inside rim joists
-  cutList.push({
-    id: 'cut-floor-joists',
-    category: 'Gulv',
-    dimension: floorJoistDim,
-    description: 'Gulvbjelker (CC 600 mm)',
-    lengthMm: joistCutLen,
-    quantity: joistXPositionsMm.length,
-    totalLinearMeters: (joistCutLen * joistXPositionsMm.length) / 1000,
-  });
 
   // 2. Vegger: Sviller, Stendere, Utvekslinger
   const studCutHeight = Math.max(400, wallHeightMm - 144);
@@ -851,7 +913,7 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
   const materials: MaterialRow[] = [];
 
   // Fundament
-  if (foundationType === 'pilars') {
+  if (foundationType === 'pilars' && !isConcreteSlab) {
     const numPilars = pillarGrid.length;
     materials.push({
       id: 'mat-pilars',
@@ -877,11 +939,13 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     });
   } else {
     const ringPerimeterM = (lengthMm * 2 + widthMm * 2) / 1000;
-    const concreteM3 = Math.round((ringPerimeterM * 0.2 * 0.45 + footprintAreaM2 * 0.1) * 10) / 10;
+    const concreteM3 = isConcreteSlab
+      ? Math.round((ringPerimeterM * 0.18 * 0.3 + footprintAreaM2 * 0.1) * 10) / 10
+      : Math.round((ringPerimeterM * 0.2 * 0.45 + footprintAreaM2 * 0.1) * 10) / 10;
     materials.push({
       id: 'mat-ringmur-betong',
       group: 'Fundament',
-      name: 'Ferdigbetong B30 til ringmur og såle',
+      name: isConcreteSlab ? 'Ferdigbetong B30 til ringmur og støpt gulvplate (100 mm)' : 'Ferdigbetong B30 til ringmur og såle',
       dimension: 'B30 M60',
       unit: 'm³',
       netQuantity: concreteM3,
@@ -892,14 +956,27 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
     materials.push({
       id: 'mat-eps',
       group: 'Fundament',
-      name: 'EPS S80 markisolasjon og ringmurelementer',
-      dimension: '100 mm',
+      name: isConcreteSlab ? 'EPS S80 markisolasjon (200 mm) og kantelement' : 'EPS S80 markisolasjon og ringmurelementer',
+      dimension: isConcreteSlab ? '200 mm' : '100 mm',
       unit: 'm²',
       netQuantity: Math.round(footprintAreaM2 * 10) / 10,
       wasteFactor: 0.08,
       grossQuantity: Math.ceil(footprintAreaM2 * 1.08),
-      defaultUnitPriceNok: 189,
+      defaultUnitPriceNok: isConcreteSlab ? 295 : 189,
     });
+    if (isConcreteSlab) {
+      materials.push({
+        id: 'mat-pukk',
+        group: 'Fundament',
+        name: 'Kapillærbrytende pukk (8–16 mm) og armeringsnett K131',
+        dimension: '100 mm + K131',
+        unit: 'm²',
+        netQuantity: Math.round(footprintAreaM2 * 10) / 10,
+        wasteFactor: 0.08,
+        grossQuantity: Math.ceil(footprintAreaM2 * 1.08),
+        defaultUnitPriceNok: 145,
+      });
+    }
   }
 
   // Konstruksjonsvirke
@@ -973,20 +1050,47 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
   }
 
   // Plater, duk & isolasjon
-  if (floorType === 'insulated') {
-    const sheetArea = 1.44; // 600x2400 mm gulvspon
-    const netSheets = Math.ceil(footprintAreaM2 / sheetArea);
+  if (isConcreteSlab) {
     materials.push({
-      id: 'mat-gulvspon',
+      id: 'mat-radonsperre',
       group: 'Plater, duk & isolasjon',
-      name: 'Gulvsponplater 22 mm standard (600x2400 mm)',
-      dimension: '22x600x2400',
-      unit: 'stk',
-      netQuantity: netSheets,
-      wasteFactor: 0.1,
-      grossQuantity: Math.ceil(netSheets * 1.1),
-      defaultUnitPriceNok: 229,
+      name: 'Radonsperre / fuktsperre (0,20 mm PE-duk)',
+      dimension: '0,20 mm',
+      unit: 'm²',
+      netQuantity: Math.round(footprintAreaM2 * 10) / 10,
+      wasteFactor: 0.12,
+      grossQuantity: Math.ceil(footprintAreaM2 * 1.12),
+      defaultUnitPriceNok: 38,
     });
+  } else if (floorType === 'insulated') {
+    if (effectiveDeckMaterial === 'gulvspon') {
+      const sheetArea = 1.44; // 600x2400 mm gulvspon
+      const netSheets = Math.ceil(footprintAreaM2 / sheetArea);
+      materials.push({
+        id: 'mat-gulvspon',
+        group: 'Plater, duk & isolasjon',
+        name: 'Gulvsponplater 22 mm standard (600x2400 mm)',
+        dimension: '22x600x2400',
+        unit: 'stk',
+        netQuantity: netSheets,
+        wasteFactor: 0.1,
+        grossQuantity: Math.ceil(netSheets * 1.1),
+        defaultUnitPriceNok: 229,
+      });
+    } else {
+      const boardLm = Math.round((footprintAreaM2 / 0.112) * 10) / 10;
+      materials.push({
+        id: 'mat-tregulv',
+        group: 'Plater, duk & isolasjon',
+        name: 'Furu heltregulv (not & fjær)',
+        dimension: '21x120 mm',
+        unit: 'lm',
+        netQuantity: boardLm,
+        wasteFactor: 0.1,
+        grossQuantity: Math.ceil(boardLm * 1.1),
+        defaultUnitPriceNok: 49,
+      });
+    }
     materials.push({
       id: 'mat-gulv-isol',
       group: 'Plater, duk & isolasjon',
@@ -996,33 +1100,69 @@ export function calculateBuilding(config: BuildingConfig): CalculationResult {
       netQuantity: Math.round(footprintAreaM2 * 10) / 10,
       wasteFactor: 0.05,
       grossQuantity: Math.ceil(footprintAreaM2 * 1.05),
-      defaultUnitPriceNok: floorJoistDim === '48x198' ? 168 : 132,
+      defaultUnitPriceNok: floorJoistDim === '48x223' ? 195 : floorJoistDim === '48x198' ? 168 : 132,
     });
     materials.push({
       id: 'mat-stubbeloft',
       group: 'Plater, duk & isolasjon',
-      name: 'Stubbeloftsplater / vindsperre under bjelkelag',
-      dimension: '12 mm',
+      name:
+        floorSubfloorType === 'asfaltplate'
+          ? 'Asfalt vindtettplate 12 mm (stubbeloft)'
+          : floorSubfloorType === 'vindsperreduk'
+            ? 'Diffusjonsåpen vindsperreduk under bjelkelag'
+            : 'Impregnerte stubbeloftsbord 19×98 + vindsperreduk',
+      dimension:
+        floorSubfloorType === 'asfaltplate'
+          ? '12 mm'
+          : floorSubfloorType === 'vindsperreduk'
+            ? 'Rull 1,5 m'
+            : '19x98 mm',
       unit: 'm²',
       netQuantity: Math.round(footprintAreaM2 * 10) / 10,
       wasteFactor: 0.08,
       grossQuantity: Math.ceil(footprintAreaM2 * 1.08),
-      defaultUnitPriceNok: 88,
+      defaultUnitPriceNok: floorSubfloorType === 'impregnert_bord' ? 175 : floorSubfloorType === 'asfaltplate' ? 96 : 48,
+    });
+    materials.push({
+      id: 'mat-gulv-dampsperre',
+      group: 'Plater, duk & isolasjon',
+      name: 'Dampsperre PE-folie 0,15 mm (varm side gulv)',
+      dimension: '0,15 mm',
+      unit: 'm²',
+      netQuantity: Math.round(footprintAreaM2 * 10) / 10,
+      wasteFactor: 0.12,
+      grossQuantity: Math.ceil(footprintAreaM2 * 1.12),
+      defaultUnitPriceNok: 24,
     });
   } else {
-    // Uninsulated terrace/floor boards 28x120
-    const boardLm = Math.round((footprintAreaM2 / 0.125) * 10) / 10;
-    materials.push({
-      id: 'mat-terrassebord',
-      group: 'Plater, duk & isolasjon',
-      name: 'Trykkimpregnerte gulvbord / terrassebord',
-      dimension: '28x120 mm',
-      unit: 'lm',
-      netQuantity: boardLm,
-      wasteFactor: 0.1,
-      grossQuantity: Math.ceil(boardLm * 1.1),
-      defaultUnitPriceNok: 36,
-    });
+    if (effectiveDeckMaterial === 'tregulv') {
+      const boardLm = Math.round((footprintAreaM2 / 0.114) * 10) / 10;
+      materials.push({
+        id: 'mat-tregulv',
+        group: 'Plater, duk & isolasjon',
+        name: 'Høvlede gulvbord (tett tregulv)',
+        dimension: '21x120 mm',
+        unit: 'lm',
+        netQuantity: boardLm,
+        wasteFactor: 0.1,
+        grossQuantity: Math.ceil(boardLm * 1.1),
+        defaultUnitPriceNok: 44,
+      });
+    } else {
+      // Uninsulated terrace/floor boards 28x120
+      const boardLm = Math.round((footprintAreaM2 / 0.125) * 10) / 10;
+      materials.push({
+        id: 'mat-terrassebord',
+        group: 'Plater, duk & isolasjon',
+        name: 'Trykkimpregnerte gulvbord / terrassebord',
+        dimension: '28x120 mm',
+        unit: 'lm',
+        netQuantity: boardLm,
+        wasteFactor: 0.1,
+        grossQuantity: Math.ceil(boardLm * 1.1),
+        defaultUnitPriceNok: 36,
+      });
+    }
   }
 
   // Vindsperre vegg

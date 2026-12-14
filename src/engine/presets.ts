@@ -2,6 +2,8 @@ import {
   BuildingConfig,
   CladdingProfile,
   CladdingType,
+  FloorDeckMaterial,
+  FloorSubfloorType,
   LayerVisibility,
   SillStyle,
   WindowTrimStyle,
@@ -9,13 +11,47 @@ import {
 
 export const DEFAULT_LAYERS: LayerVisibility = {
   fundament: true,
-  gulv: true,
+  gulvBjelkelag: true,
+  gulvTetting: true,
+  gulvDekke: true,
   reisverk: true,
   vindsperre: true,
   lekting: true,
   kledning: true,
   detaljer: true,
 };
+
+export const FLOOR_SUBFLOOR_TYPES: Array<{
+  id: FloorSubfloorType;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'asfaltplate',
+    label: '12 mm asfaltplate + støtte-lekter',
+    description: 'Tradisjonell norsk løsning med 23×48 mm lekter langs bjelker',
+  },
+  {
+    id: 'vindsperreduk',
+    label: 'Vindsperreduk + spikerslag under',
+    description: 'Diffusjonsåpen duk stiftet under bjelkelag med 23×48 mm lekter',
+  },
+  {
+    id: 'impregnert_bord',
+    label: 'Impregnerte stubbeloftsbord (19×98)',
+    description: 'Ekstra solid hytte-/fjellstandard med lekter og duk',
+  },
+];
+
+export const FLOOR_DECK_MATERIALS: Array<{
+  id: FloorDeckMaterial;
+  label: string;
+  forTypes: Array<'insulated' | 'uninsulated'>;
+}> = [
+  { id: 'gulvspon', label: '22 mm gulvsponplater', forTypes: ['insulated'] },
+  { id: 'tregulv', label: '21×120 furu gulvbord', forTypes: ['insulated', 'uninsulated'] },
+  { id: 'terrassebord', label: '28×120 imp. terrassebord', forTypes: ['uninsulated'] },
+];
 
 export const TRIM_STYLES: Array<{
   id: WindowTrimStyle;
@@ -119,7 +155,10 @@ export const BUILDING_PRESETS: Array<{
       foundationType: 'pilars',
       pillarSpacingMm: 1800,
       floorJoistDim: '48x198',
+      floorJoistSpacingMm: 600,
       floorType: 'insulated',
+      floorSubfloorType: 'asfaltplate',
+      floorDeckMaterial: 'gulvspon',
       studDim: '48x148',
       claddingType: 'vertical',
       claddingProfile: 'tommermann',
@@ -177,7 +216,10 @@ export const BUILDING_PRESETS: Array<{
       foundationType: 'pilars',
       pillarSpacingMm: 1600,
       floorJoistDim: '48x148',
+      floorJoistSpacingMm: 600,
       floorType: 'uninsulated',
+      floorSubfloorType: 'vindsperreduk',
+      floorDeckMaterial: 'terrassebord',
       studDim: '48x98',
       claddingType: 'horizontal',
       claddingProfile: 'dobbelfals_liggende',
@@ -226,7 +268,10 @@ export const BUILDING_PRESETS: Array<{
       foundationType: 'ringmur',
       pillarSpacingMm: 1800,
       floorJoistDim: '48x198',
+      floorJoistSpacingMm: 600,
       floorType: 'insulated',
+      floorSubfloorType: 'asfaltplate',
+      floorDeckMaterial: 'gulvspon',
       studDim: '48x148',
       claddingType: 'vertical',
       claddingProfile: 'dobbelfals_staende',

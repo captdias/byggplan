@@ -254,11 +254,23 @@ export function buildBuildingModel(
     });
   };
 
+  const isConcreteSlab = config.floorType === 'concrete_slab';
+  const effectiveFoundationType = isConcreteSlab ? 'ringmur' : config.foundationType;
+  const floorSubfloorType = config.floorSubfloorType ?? 'asfaltplate';
+  const rawDeckMaterial =
+    config.floorDeckMaterial ?? (config.floorType === 'insulated' ? 'gulvspon' : 'terrassebord');
+  const effectiveDeckMaterial =
+    config.floorType === 'insulated' && rawDeckMaterial === 'terrassebord'
+      ? 'gulvspon'
+      : config.floorType === 'uninsulated' && rawDeckMaterial === 'gulvspon'
+        ? 'terrassebord'
+        : rawDeckMaterial;
+
   // =========================================================================
-  // 1. FUNDAMENT (Pilars + Søylesko OR Ringmur)
+  // 1. FUNDAMENT (Pilars + Søylesko OR Ringmur / Kantelement)
   // =========================================================================
   const fundamentGroup = new THREE.Group();
-  if (config.foundationType === 'pilars') {
+  if (effectiveFoundationType === 'pilars') {
     const pierRadius = 0.1;
     const pierHeight = 0.24;
     const pierGeo = new THREE.CylinderGeometry(pierRadius, pierRadius * 1.06, pierHeight, 16);
@@ -295,8 +307,8 @@ export function buildBuildingModel(
       fundamentGroup.add(f1, f2);
     }
   } else {
-    // Ringmur perimeter concrete wall (200 mm thick, 300 mm high)
-    const wallThick = 0.2;
+    // Ringmur / L-kantelement perimeter concrete wall
+    const wallThick = isConcreteSlab ? 0.15 : 0.2;
     const ringH = 0.3;
     const frontBack = createBoxMesh(lengthM, ringH, wallThick, materials.concrete, geometries);
     const front = frontBack.clone();
@@ -315,120 +327,329 @@ export function buildBuildingModel(
     left.position.set(-lengthM / 2 + wallThick / 2, ringH / 2, 0);
     const right = sideM.clone();
     right.position.set(lengthM / 2 - wallThick / 2, ringH / 2, 0);
+    fundamentGroup.add(front, back, left, right);
 
-    // Concrete slab inside ringmur
-    const slab = createBoxMesh(
-      Math.max(0.1, lengthM - wallThick * 2),
-      0.1,
-      Math.max(0.1, widthM - wallThick * 2),
-      materials.concrete,
-      geometries,
-    );
-    slab.position.set(0, 0.12, 0);
-
-    fundamentGroup.add(front, back, left, right, slab);
+    if (!isConcreteSlab) {
+      // Simple concrete sub-base inside ventilated ringmur
+      const slab = createBoxMesh(
+        Math.max(0.1, lengthM - wallThick * 2),
+        0.08,
+        Math.max(0.1, widthM - wallThick * 2),
+        materials.concrete,
+        geometries,
+      );
+      slab.position.set(0, 0.04, 0);
+      fundamentGroup.add(slab);
+    }
   }
   registerPart(fundamentGroup, 'fundament', new THREE.Vector3(0, -0.25, 0));
 
   // =========================================================================
-  // 2. GULVKONSTRUKSJON (Dragere, Bjelkelag, Stubbeloft, Isolasjon, Gulvspon/Bord)
+  // 2. GULVKONSTRUKSJON (Oppdelt: Bjelkelag/Armering, Tetting/Isolasjon, Dekke)
   // =========================================================================
-  const gulvJoistsGroup = new THREE.Group();
   const bearerBottomM = geometry.bearerBottomY * MM;
   const bearerH = geometry.bearerHeightMm * MM;
   const joistBottomM = geometry.joistBottomY * MM;
+  const joistTopM = geometry.joistTopY * MM;
 
-  if (config.foundationType === 'pilars') {
-    for (const zMm of geometry.bearerZPositionsMm) {
-      // Double 48x198 bearer
-      const b1 = createBoxMesh(lengthM, bearerH, 0.048, materials.impregnatedWood, geometries);
-      b1.position.set(0, bearerBottomM + bearerH / 2, zMm * MM - 0.024);
-      const b2 = createBoxMesh(lengthM, bearerH, 0.048, materials.impregnatedWood, geometries);
-      b2.position.set(0, bearerBottomM + bearerH / 2, zMm * MM + 0.024);
-      gulvJoistsGroup.add(b1, b2);
+  const gulvBjelkelagGroup = new THREE.Group();
+  const gulvTettingGroup = new THREE.Group();
+  const gulvDekkeGroup = new THREE.Group();
+
+  if (isConcreteSlab) {
+    const innerL = Math.max(0.2, lengthM - 0.31);
+    const innerW = Math.max(0.2, widthM - 0.31);
+
+    // 2a. Bjelkelag/Armering lag: Kapillærbrytende pukk + armeringsnett
+    const gravel = createBoxMesh(innerL, 0.06, innerW, materials.gravel, geometries, false, true);
+    gravel.position.set(0, 0.03, 0);
+    gulvBjelkelagGroup.add(gravel);
+
+    // Rebar grid (armeringsnett Ø8 c/c 250 mm i øvre del av sålen)
+    const rebarY = 0.242;
+    const barPitch = 0.28;
+    const xCount = Math.max(2, Math.floor(innerL / barPitch));
+    for (let i = 0; i <= xCount; i++) {
+      const bx = -innerL / 2 + 0.05 + (i / xCount) * Math.max(0.1, innerL - 0.1);
+      const bar = createBoxMesh(0.008, 0.008, Math.max(0.1, innerW - 0.06), materials.steel, geometries, false, false);
+      bar.position.set(bx, rebarY, 0);
+      gulvBjelkelagGroup.add(bar);
     }
-  } else {
-    // Ringmur svill 48x148
-    const svillH = 0.048;
-    const svillW = 0.148;
-    const sF = createBoxMesh(lengthM, svillH, svillW, materials.impregnatedWood, geometries);
-    sF.position.set(0, bearerBottomM + svillH / 2, widthM / 2 - svillW / 2);
-    const sB = createBoxMesh(lengthM, svillH, svillW, materials.impregnatedWood, geometries);
-    sB.position.set(0, bearerBottomM + svillH / 2, -widthM / 2 + svillW / 2);
-    const sL = createBoxMesh(svillW, svillH, widthM - svillW * 2, materials.impregnatedWood, geometries);
-    sL.position.set(-lengthM / 2 + svillW / 2, bearerBottomM + svillH / 2, 0);
-    const sR = createBoxMesh(svillW, svillH, widthM - svillW * 2, materials.impregnatedWood, geometries);
-    sR.position.set(lengthM / 2 - svillW / 2, bearerBottomM + svillH / 2, 0);
-    gulvJoistsGroup.add(sF, sB, sL, sR);
-  }
+    const zCount = Math.max(2, Math.floor(innerW / barPitch));
+    for (let j = 0; j <= zCount; j++) {
+      const bz = -innerW / 2 + 0.05 + (j / zCount) * Math.max(0.1, innerW - 0.1);
+      const bar = createBoxMesh(Math.max(0.1, innerL - 0.06), 0.008, 0.008, materials.steel, geometries, false, false);
+      bar.position.set(0, rebarY + 0.008, bz);
+      gulvBjelkelagGroup.add(bar);
+    }
 
-  // Kantbjelker (rim joists along length)
-  const rimF = createBoxMesh(lengthM, joistH, 0.048, materials.spruceWood, geometries);
-  rimF.position.set(0, joistBottomM + joistH / 2, widthM / 2 - 0.024);
-  const rimB = createBoxMesh(lengthM, joistH, 0.048, materials.spruceWood, geometries);
-  rimB.position.set(0, joistBottomM + joistH / 2, -widthM / 2 + 0.024);
-  gulvJoistsGroup.add(rimF, rimB);
+    // 2b. Tetting og isolasjon: 200 mm EPS markisolasjon (plategrid) + radonsperre
+    const epsBlockLen = 1.18;
+    const epsBlockWid = 0.58;
+    const epsCols = Math.ceil(innerL / 1.2);
+    const epsRows = Math.ceil(innerW / 0.6);
+    for (let ix = 0; ix < epsCols; ix++) {
+      const sx = -innerL / 2 + ix * 1.2;
+      const bw = Math.min(epsBlockLen, innerL / 2 - sx);
+      if (bw <= 0.03) continue;
+      for (let iz = 0; iz < epsRows; iz++) {
+        const sz = -innerW / 2 + iz * 0.6;
+        const bd = Math.min(epsBlockWid, innerW / 2 - sz);
+        if (bd <= 0.03) continue;
+        const eps = createBoxMesh(bw, 0.134, bd, materials.epsFoam, geometries, true, true);
+        eps.position.set(sx + bw / 2, 0.062 + 0.067, sz + bd / 2);
+        gulvTettingGroup.add(eps);
+      }
+    }
 
-  // Gulvbjelker CC 600
-  const innerJoistLen = Math.max(0.2, widthM - 0.096);
-  for (const xMm of geometry.joistXPositionsMm) {
-    const joist = createBoxMesh(0.048, joistH, innerJoistLen, materials.spruceWood, geometries);
-    joist.position.set(xMm * MM, joistBottomM + joistH / 2, 0);
-    gulvJoistsGroup.add(joist);
-  }
-  registerPart(gulvJoistsGroup, 'gulv', new THREE.Vector3(0, 0.35, 0));
-
-  // Gulv decking / Stubbeloft / Isolasjon
-  const gulvDeckGroup = new THREE.Group();
-  if (config.floorType === 'insulated') {
-    // Stubbeloft under joists
-    const stubbeloft = createBoxMesh(
-      lengthM - 0.04,
-      0.012,
-      widthM - 0.04,
-      materials.vindsperre,
-      geometries,
-    );
-    stubbeloft.position.set(0, joistBottomM - 0.006, 0);
-    gulvDeckGroup.add(stubbeloft);
-
-    // Insulation layer between joists (subtle recessed block)
-    const wool = createBoxMesh(
-      lengthM - 0.12,
-      joistH * 0.72,
-      widthM - 0.12,
-      materials.insulation,
+    const radonMembrane = createBoxMesh(
+      innerL + 0.02,
+      0.003,
+      innerW + 0.02,
+      materials.vaporBarrier,
       geometries,
       false,
-      true,
+      false,
     );
-    wool.position.set(0, joistBottomM + joistH * 0.38, 0);
-    gulvDeckGroup.add(wool);
+    radonMembrane.position.set(0, 0.199, 0);
+    gulvTettingGroup.add(radonMembrane);
 
-    // 22mm Gulvsponplater (with visible sheet grid)
-    const sheetW = 0.6;
-    const cols = Math.ceil(lengthM / sheetW);
-    for (let i = 0; i < cols; i++) {
-      const sx = -lengthM / 2 + i * sheetW;
-      const w = Math.min(sheetW - 0.003, lengthM / 2 - sx);
-      if (w <= 0.01) continue;
-      const plate = createBoxMesh(w, deckT, widthM, materials.osbChipboard, geometries);
-      plate.position.set(sx + w / 2, floorTopY - deckT / 2, 0);
-      gulvDeckGroup.add(plate);
-    }
+    // 2c. Gulvdekke: Støpt 100 mm betongplate
+    const concreteSlab = createBoxMesh(innerL + 0.01, 0.098, innerW + 0.01, materials.concrete, geometries);
+    concreteSlab.position.set(0, 0.202 + 0.049, 0);
+    gulvDekkeGroup.add(concreteSlab);
   } else {
-    // 28x120 terrassebord / gulvbord
-    const boardPitch = 0.125;
-    const count = Math.floor(widthM / boardPitch);
-    for (let i = 0; i < count; i++) {
-      const bz = -widthM / 2 + 0.06 + i * boardPitch;
-      if (bz > widthM / 2 - 0.05) break;
-      const board = createBoxMesh(lengthM, deckT, 0.12, materials.impregnatedWood, geometries);
-      board.position.set(0, floorTopY - deckT / 2, bz);
-      gulvDeckGroup.add(board);
+    // 2a. Bjelkelag & dragere / svill + kantbjelker + kortlinger
+    if (effectiveFoundationType === 'pilars') {
+      for (const zMm of geometry.bearerZPositionsMm) {
+        const b1 = createBoxMesh(lengthM, bearerH, 0.048, materials.impregnatedWood, geometries);
+        b1.position.set(0, bearerBottomM + bearerH / 2, zMm * MM - 0.024);
+        const b2 = createBoxMesh(lengthM, bearerH, 0.048, materials.impregnatedWood, geometries);
+        b2.position.set(0, bearerBottomM + bearerH / 2, zMm * MM + 0.024);
+        gulvBjelkelagGroup.add(b1, b2);
+      }
+    } else {
+      // Ringmur svill 48x148
+      const svillH = 0.048;
+      const svillW = 0.148;
+      const sF = createBoxMesh(lengthM, svillH, svillW, materials.impregnatedWood, geometries);
+      sF.position.set(0, bearerBottomM + svillH / 2, widthM / 2 - svillW / 2);
+      const sB = createBoxMesh(lengthM, svillH, svillW, materials.impregnatedWood, geometries);
+      sB.position.set(0, bearerBottomM + svillH / 2, -widthM / 2 + svillW / 2);
+      const sL = createBoxMesh(svillW, svillH, widthM - svillW * 2, materials.impregnatedWood, geometries);
+      sL.position.set(-lengthM / 2 + svillW / 2, bearerBottomM + svillH / 2, 0);
+      const sR = createBoxMesh(svillW, svillH, widthM - svillW * 2, materials.impregnatedWood, geometries);
+      sR.position.set(lengthM / 2 - svillW / 2, bearerBottomM + svillH / 2, 0);
+      gulvBjelkelagGroup.add(sF, sB, sL, sR);
+    }
+
+    // Kantbjelker (rim joists along length)
+    const rimF = createBoxMesh(lengthM, joistH, 0.048, materials.spruceWood, geometries);
+    rimF.position.set(0, joistBottomM + joistH / 2, widthM / 2 - 0.024);
+    const rimB = createBoxMesh(lengthM, joistH, 0.048, materials.spruceWood, geometries);
+    rimB.position.set(0, joistBottomM + joistH / 2, -widthM / 2 + 0.024);
+    gulvBjelkelagGroup.add(rimF, rimB);
+
+    // Gulvbjelker CC 600 / CC 400
+    const innerJoistLen = Math.max(0.2, widthM - 0.096);
+    const sortedJoistXs = [...geometry.joistXPositionsMm].map((x) => x * MM).sort((a, b) => a - b);
+    for (const jx of sortedJoistXs) {
+      const joist = createBoxMesh(0.048, joistH, innerJoistLen, materials.spruceWood, geometries);
+      joist.position.set(jx, joistBottomM + joistH / 2, 0);
+      gulvBjelkelagGroup.add(joist);
+    }
+
+    // Kortlinger (staggered mid-span blocking for spans >= 3.2 m)
+    if (widthM >= 3.2) {
+      for (let i = 0; i < sortedJoistXs.length - 1; i++) {
+        const xLeft = sortedJoistXs[i] + 0.024;
+        const xRight = sortedJoistXs[i + 1] - 0.024;
+        const bayW = xRight - xLeft;
+        if (bayW <= 0.04) continue;
+        const kortling = createBoxMesh(bayW, joistH, 0.048, materials.spruceWood, geometries);
+        kortling.position.set((xLeft + xRight) / 2, joistBottomM + joistH / 2, i % 2 === 0 ? -0.04 : 0.04);
+        gulvBjelkelagGroup.add(kortling);
+      }
+    }
+
+    // 2b. Gulvtetting: Stubbeloft + isolasjon + dampsperre (for isolerte trebjelkelag)
+    if (config.floorType === 'insulated') {
+      const innerZLen = Math.max(0.2, widthM - 0.104);
+
+      if (floorSubfloorType === 'vindsperreduk') {
+        // Diffusjonsåpen vindsperreduk under bjelkelag + 23x48 tverrgående lekter
+        const duk = createBoxMesh(
+          lengthM - 0.02,
+          0.004,
+          widthM - 0.02,
+          materials.vindsperre,
+          geometries,
+          false,
+          true,
+        );
+        duk.position.set(0, joistBottomM - 0.003, 0);
+        gulvTettingGroup.add(duk);
+
+        const battenCount = Math.max(2, Math.floor(widthM / 0.4) + 1);
+        for (let b = 0; b < battenCount; b++) {
+          const bz = -widthM / 2 + 0.04 + (b / Math.max(1, battenCount - 1)) * (widthM - 0.08);
+          const lekt = createBoxMesh(lengthM - 0.02, 0.023, 0.048, materials.impregnatedWood, geometries);
+          lekt.position.set(0, joistBottomM - 0.005 - 0.0115, bz);
+          gulvTettingGroup.add(lekt);
+        }
+      } else {
+        // Bærelekter (23x48) + asfaltplate eller impregnerte stubbeloftsbord mellom bjelkene
+        for (let i = 0; i < sortedJoistXs.length - 1; i++) {
+          const xLeft = sortedJoistXs[i] + 0.024;
+          const xRight = sortedJoistXs[i + 1] - 0.024;
+          const bayW = xRight - xLeft;
+          if (bayW <= 0.05) continue;
+
+          // Support cleats along bottom inner sides of adjacent joists
+          const cleatL = createBoxMesh(0.023, 0.024, innerZLen, materials.impregnatedWood, geometries);
+          cleatL.position.set(xLeft + 0.0115, joistBottomM + 0.012, 0);
+          const cleatR = createBoxMesh(0.023, 0.024, innerZLen, materials.impregnatedWood, geometries);
+          cleatR.position.set(xRight - 0.0115, joistBottomM + 0.012, 0);
+          gulvTettingGroup.add(cleatL, cleatR);
+
+          if (floorSubfloorType === 'asfaltplate') {
+            const plate = createBoxMesh(
+              bayW - 0.004,
+              0.012,
+              innerZLen,
+              materials.asfaltPlate,
+              geometries,
+              true,
+              true,
+            );
+            plate.position.set((xLeft + xRight) / 2, joistBottomM + 0.024 + 0.006, 0);
+            gulvTettingGroup.add(plate);
+          } else {
+            // Impregnerte 19x98 stubbeloftsbord + vindsperreduk
+            const boardPitch = 0.102;
+            const nBoards = Math.max(1, Math.floor(innerZLen / boardPitch));
+            for (let b = 0; b < nBoards; b++) {
+              const bz = -innerZLen / 2 + 0.05 + b * boardPitch;
+              if (bz > innerZLen / 2 - 0.04) break;
+              const board = createBoxMesh(
+                bayW - 0.004,
+                0.019,
+                0.096,
+                materials.impregnatedWood,
+                geometries,
+                true,
+                true,
+              );
+              board.position.set((xLeft + xRight) / 2, joistBottomM + 0.024 + 0.0095, bz);
+              gulvTettingGroup.add(board);
+            }
+            const bayDuk = createBoxMesh(
+              bayW - 0.006,
+              0.003,
+              innerZLen,
+              materials.vindsperre,
+              geometries,
+              false,
+              true,
+            );
+            bayDuk.position.set((xLeft + xRight) / 2, joistBottomM + 0.045, 0);
+            gulvTettingGroup.add(bayDuk);
+          }
+        }
+      }
+
+      // Mineral wool batts fitted cleanly between each adjacent pair of joists (no overlap!)
+      const subfloorClearance =
+        floorSubfloorType === 'vindsperreduk'
+          ? 0.002
+          : floorSubfloorType === 'asfaltplate'
+            ? 0.036
+            : 0.047;
+      const woolH = Math.max(0.04, joistH - subfloorClearance - 0.006);
+      const woolCenterY = joistBottomM + subfloorClearance + woolH / 2;
+
+      for (let i = 0; i < sortedJoistXs.length - 1; i++) {
+        const xLeft = sortedJoistXs[i] + 0.024;
+        const xRight = sortedJoistXs[i + 1] - 0.024;
+        const bayW = xRight - xLeft - 0.006;
+        if (bayW <= 0.04) continue;
+        const bayCenterX = (xLeft + xRight) / 2;
+
+        if (widthM >= 3.2) {
+          // Split batt on each side of the staggered kortling
+          const kz = i % 2 === 0 ? -0.04 : 0.04;
+          const halfZ1 = kz - 0.026 - -innerZLen / 2;
+          const halfZ2 = innerZLen / 2 - (kz + 0.026);
+          if (halfZ1 > 0.05) {
+            const w1 = createBoxMesh(bayW, woolH, halfZ1, materials.insulation, geometries, false, true);
+            w1.position.set(bayCenterX, woolCenterY, -innerZLen / 2 + halfZ1 / 2);
+            gulvTettingGroup.add(w1);
+          }
+          if (halfZ2 > 0.05) {
+            const w2 = createBoxMesh(bayW, woolH, halfZ2, materials.insulation, geometries, false, true);
+            w2.position.set(bayCenterX, woolCenterY, innerZLen / 2 - halfZ2 / 2);
+            gulvTettingGroup.add(w2);
+          }
+        } else {
+          const wool = createBoxMesh(bayW, woolH, innerZLen, materials.insulation, geometries, false, true);
+          wool.position.set(bayCenterX, woolCenterY, 0);
+          gulvTettingGroup.add(wool);
+        }
+      }
+
+      // 0.20 mm PE dampsperre på varm side over bjelkelag
+      const dampsperre = createBoxMesh(
+        lengthM - 0.02,
+        0.003,
+        widthM - 0.02,
+        materials.vaporBarrier,
+        geometries,
+        false,
+        false,
+      );
+      dampsperre.position.set(0, joistTopM + 0.002, 0);
+      gulvTettingGroup.add(dampsperre);
+    }
+
+    // 2c. Gulvdekke (Gulvspon, furu gulvbord eller impregnerte terrassebord)
+    if (effectiveDeckMaterial === 'gulvspon') {
+      const sheetW = 0.6;
+      const cols = Math.ceil(lengthM / sheetW);
+      for (let i = 0; i < cols; i++) {
+        const sx = -lengthM / 2 + i * sheetW;
+        const w = Math.min(sheetW - 0.003, lengthM / 2 - sx);
+        if (w <= 0.01) continue;
+        const plate = createBoxMesh(w, deckT, widthM, materials.osbChipboard, geometries);
+        plate.position.set(sx + w / 2, floorTopY - deckT / 2, 0);
+        gulvDekkeGroup.add(plate);
+      }
+    } else if (effectiveDeckMaterial === 'tregulv') {
+      const boardPitch = 0.114;
+      const count = Math.floor(widthM / boardPitch);
+      for (let i = 0; i < count; i++) {
+        const bz = -widthM / 2 + 0.057 + i * boardPitch;
+        if (bz > widthM / 2 - 0.04) break;
+        const board = createBoxMesh(lengthM, deckT, 0.111, materials.spruceWood, geometries);
+        board.position.set(0, floorTopY - deckT / 2, bz);
+        gulvDekkeGroup.add(board);
+      }
+    } else {
+      // 28x120 impregnerte terrassebord med luftespalte
+      const boardPitch = 0.125;
+      const count = Math.floor(widthM / boardPitch);
+      for (let i = 0; i < count; i++) {
+        const bz = -widthM / 2 + 0.06 + i * boardPitch;
+        if (bz > widthM / 2 - 0.05) break;
+        const board = createBoxMesh(lengthM, deckT, 0.118, materials.impregnatedWood, geometries);
+        board.position.set(0, floorTopY - deckT / 2, bz);
+        gulvDekkeGroup.add(board);
+      }
     }
   }
-  registerPart(gulvDeckGroup, 'gulv', new THREE.Vector3(0, 0.85, 0));
+
+  registerPart(gulvBjelkelagGroup, 'gulvBjelkelag', new THREE.Vector3(0, 0.26, 0));
+  registerPart(gulvTettingGroup, 'gulvTetting', new THREE.Vector3(0, 0.56, 0));
+  registerPart(gulvDekkeGroup, 'gulvDekke', new THREE.Vector3(0, 0.94, 0));
 
   // =========================================================================
   // 3. VEGGER (Reisverk, Vindsperre, Lekting & Kledning, Dør/Vindusdetaljer)
