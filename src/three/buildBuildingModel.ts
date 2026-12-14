@@ -1236,23 +1236,30 @@ export function buildBuildingModel(
     dirList: Array<1 | -1>,
   ) => {
     if (gableOverhangM < 0.08) return;
-    const xInnerAnchor =
-      rafterXs.length >= 3 ? Math.abs(rafterXs[1]) : Math.max(0, lengthM / 2 - 0.6);
-    const xOuterEnd = totalRoofLenM / 2 - 0.048;
-    const outriggerLen = xOuterEnd + xInnerAnchor;
-    const spanOut = xOuterEnd - xInnerAnchor;
-    if (spanOut <= 0.02 && outriggerLen <= 0.02) return;
-    const outLen = Math.max(0.25, xOuterEnd - Math.min(xInnerAnchor, lengthM / 2 - 0.45));
-    const outCenterAbs = (xOuterEnd + (xOuterEnd - outLen)) / 2;
+    const outThick = 0.048; // 48 mm thickness perpendicular to slope
+    const outWidth = 0.098; // 98 mm width along slope (48x98 laid flat on lowered gable rafter)
     for (const sideSign of [-1, 1] as const) {
+      const xInner =
+        sideSign < 0
+          ? rafterXs.length >= 3
+            ? rafterXs[1] - 0.024
+            : -lengthM / 2 + 0.55
+          : rafterXs.length >= 3
+            ? rafterXs[rafterXs.length - 2] + 0.024
+            : lengthM / 2 - 0.55;
+      const xOuter = sideSign * (totalRoofLenM / 2 - 0.048);
+      const outLen = Math.abs(xOuter - xInner);
+      if (outLen <= 0.05) continue;
+      const outCenterX = (xInner + xOuter) / 2;
+
       for (let i = 0; i < zList.length; i++) {
         const zSigned = zList[i];
         const dir = dirList[i];
-        const out = createBoxMesh(outLen, 0.098, 0.048, materials.spruceWood, geometries);
+        const out = createBoxMesh(outLen, outThick, outWidth, materials.spruceWood, geometries);
         out.position.set(
-          sideSign * outCenterAbs,
-          yUnderAtZ(zSigned) + vRafter - 0.049 * cosA,
-          zSigned - dir * 0.049 * sinA,
+          outCenterX,
+          yUnderAtZ(zSigned) + vRafter - (outThick / 2) * cosA,
+          zSigned - dir * (outThick / 2) * sinA,
         );
         out.rotation.x = dir * slopeAngle;
         roofFrameGroup.add(out);
@@ -1310,9 +1317,9 @@ export function buildBuildingModel(
         }
       }
 
-      // Utstikkssperrer (stikksperrer + gavlutstikks-sperre) for takstoler
-      const outZ = [widthM * 0.14, widthM * 0.34, -widthM * 0.14, -widthM * 0.34];
-      const outDir: Array<1 | -1> = [1, 1, -1, -1];
+      // Utstikkssperrer (stikksperrer på senket gavltakstol) for takstoler
+      const outZ = [0.11, widthM * 0.28, zEave - 0.14, -0.11, -widthM * 0.28, -(zEave - 0.14)];
+      const outDir: Array<1 | -1> = [1, 1, 1, -1, -1, -1];
       addGableOutriggers((z) => yBot(Math.abs(z)), outZ, outDir);
     } else {
       // 1. Mønedrager (stopper i gavlvegg eller går gjennom og bærer gavlutstikk)
@@ -1365,36 +1372,82 @@ export function buildBuildingModel(
 
       // Utstikkssperrer når mønedrager stopper i gavlvegg
       if (!isRidgeThroughGable) {
-        const outZ = [widthM * 0.14, widthM * 0.34, -widthM * 0.14, -widthM * 0.34];
-        const outDir: Array<1 | -1> = [1, 1, -1, -1];
+        const outZ = [0.11, widthM * 0.28, zEave - 0.14, -0.11, -widthM * 0.28, -(zEave - 0.14)];
+        const outDir: Array<1 | -1> = [1, 1, 1, -1, -1, -1];
         addGableOutriggers((z) => yBot(Math.abs(z)), outZ, outDir);
+
+        // Møne-forbindelse (48x98) fra mønedragerens ende i gavlvegg ut til ytterkant gavlutstikk
+        if (gableOverhangM >= 0.08) {
+          const ridgeExtLen = Math.max(0.05, totalRoofLenM / 2 - 0.048 - lengthM / 2);
+          if (ridgeExtLen > 0.03) {
+            const ridgeExtCenterX = lengthM / 2 + ridgeExtLen / 2;
+            const rTopPeak = pivotY + vRafter;
+            const rTopEdge = rTopPeak - 0.024 * tanA;
+            const rExtBot = rTopEdge - 0.098;
+            for (const sideSign of [-1, 1] as const) {
+              roofFrameGroup.add(
+                createZYExtrudedMesh(
+                  [
+                    [-0.024, rExtBot],
+                    [0.024, rExtBot],
+                    [0.024, rTopEdge],
+                    [0, rTopPeak],
+                    [-0.024, rTopEdge],
+                  ],
+                  ridgeExtLen,
+                  sideSign * ridgeExtCenterX,
+                  materials.spruceWood,
+                ),
+              );
+            }
+          }
+        }
       }
     }
 
     // 3. Both Saltak Slopes (+1 = South, -1 = North)
+    const hasOutriggers = !isRidgeThroughGable && gableOverhangM >= 0.08;
+    const loweredDropV = hasOutriggers ? Math.min(vRafter * 0.45, 0.048 / cosA) : 0;
     for (const dir of [1, -1] as const) {
       const zIn = dir * ridgeHalfW;
       const zOut = dir * zEave;
 
-      // Taksperrer / Overgurter (plumb-cut at ridge & eave)
+      // Innvendige taksperrer / overgurter (full høyde)
       const rafterPts: Array<[number, number]> = [
         [zIn, yBot(ridgeHalfW)],
         [zOut, yBot(zEave)],
         [zOut, yBot(zEave) + vRafter],
         [zIn, yBot(ridgeHalfW) + vRafter],
       ];
+      // Senket gavlsperre på gavlveggen når stikksperrer hviler oppå den
+      const gableRafterPts: Array<[number, number]> = [
+        [zIn, yBot(ridgeHalfW)],
+        [zOut, yBot(zEave)],
+        [zOut, yBot(zEave) + vRafter - loweredDropV],
+        [zIn, yBot(ridgeHalfW) + vRafter - loweredDropV],
+      ];
       rafterXs.forEach((rx) => {
-        roofFrameGroup.add(createZYExtrudedMesh(rafterPts, 0.048, rx, materials.spruceWood));
+        const isGableEnd = Math.abs(rx) >= lengthM / 2 - 0.06;
+        roofFrameGroup.add(
+          createZYExtrudedMesh(
+            isGableEnd && hasOutriggers ? gableRafterPts : rafterPts,
+            0.048,
+            rx,
+            materials.spruceWood,
+          ),
+        );
       });
 
-      // Gavlutstikks-sperre ved ytterkant gavl
+      // Gavlutstikks-sperre ved ytterkant gavl (møtes tett i z=0 når mønedrager ikke går gjennom)
       if (gableOverhangM >= 0.08) {
+        const bargeZInAbs = isRidgeThroughGable ? ridgeHalfW : 0;
+        const bargeZIn = dir * bargeZInAbs;
         const bargeH = isRidgeThroughGable ? vRafter : Math.min(vRafter, 0.098 / cosA);
         const bargePts: Array<[number, number]> = [
-          [zIn, yBot(ridgeHalfW) + vRafter - bargeH],
+          [bargeZIn, yBot(bargeZInAbs) + vRafter - bargeH],
           [zOut, yBot(zEave) + vRafter - bargeH],
           [zOut, yBot(zEave) + vRafter],
-          [zIn, yBot(ridgeHalfW) + vRafter],
+          [bargeZIn, yBot(bargeZInAbs) + vRafter],
         ];
         for (const sideSign of [-1, 1] as const) {
           roofFrameGroup.add(
@@ -1680,14 +1733,30 @@ export function buildBuildingModel(
     const yBotPult = (z: number) => wallTopY + (z + widthM / 2) * tanA;
 
     // Rafters / Takstoler spanning zLow to zHigh with vertical plumb cuts
+    const hasPultOutriggers = gableOverhangM >= 0.08;
+    const pultDropV = hasPultOutriggers ? Math.min(vRafter * 0.45, 0.048 / cosA) : 0;
     const pultRafterPts: Array<[number, number]> = [
       [zLow, yBotPult(zLow)],
       [zHigh, yBotPult(zHigh)],
       [zHigh, yBotPult(zHigh) + vRafter],
       [zLow, yBotPult(zLow) + vRafter],
     ];
+    const pultGableRafterPts: Array<[number, number]> = [
+      [zLow, yBotPult(zLow)],
+      [zHigh, yBotPult(zHigh)],
+      [zHigh, yBotPult(zHigh) + vRafter - pultDropV],
+      [zLow, yBotPult(zLow) + vRafter - pultDropV],
+    ];
     rafterXs.forEach((rx) => {
-      roofFrameGroup.add(createZYExtrudedMesh(pultRafterPts, 0.048, rx, materials.spruceWood));
+      const isGableEnd = Math.abs(rx) >= lengthM / 2 - 0.06;
+      roofFrameGroup.add(
+        createZYExtrudedMesh(
+          isGableEnd && hasPultOutriggers ? pultGableRafterPts : pultRafterPts,
+          0.048,
+          rx,
+          materials.spruceWood,
+        ),
+      );
       if (isTakstoler) {
         const yChordBot = wallTopY;
         const yChordTop = wallTopY + trussChordH;
@@ -1743,8 +1812,8 @@ export function buildBuildingModel(
       }
       addGableOutriggers(
         yBotPult,
-        [-widthM * 0.28, 0, widthM * 0.28],
-        [-1, -1, -1],
+        [zLow + 0.14, -widthM * 0.24, 0, widthM * 0.24, zHigh - 0.14],
+        [-1, -1, -1, -1, -1],
       );
     }
 
